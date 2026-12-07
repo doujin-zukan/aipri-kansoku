@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 
 const BASE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DIST = path.join(BASE, "site-build", "dist");
@@ -599,6 +600,25 @@ function navHtml(active) {
   return { main, bottom };
 }
 
+// ---------- アセット版数（キャッシュバスター） ----------
+// 版数は「ビルド日＋内容の SHA-256 先頭8桁」で機械生成する。
+// 手書き版数（?v=20261206-2 等）は、修正時に上げ忘れると端末キャッシュの
+// 古い app.js が残り続け、直したはずの不具合が「直っていない」ように
+// 見える事故になる（2026-12-07 マイリスト★: CSS の版数だけ上げて
+// app.js を上げ忘れた）。内容が変われば URL が必ず変わり、日次ビルド
+// でもビルド日成分で毎日 URL が更新される。
+const ASSET_DAY = today.replaceAll("-", "");
+const assetVer = (s) =>
+  ASSET_DAY + "-" + createHash("sha256").update(s).digest("hex").slice(0, 8);
+const CSS_V = assetVer(CSS);
+const APP_V = assetVer(APP_JS);
+const ICON_DIR_V = path.join(BASE, "assets", "icon");
+const ICON_SRC_TEXT = fs.existsSync(ICON_DIR_V)
+  ? fs.readdirSync(ICON_DIR_V).filter((f) => f.endsWith(".b64")).sort()
+      .map((f) => fs.readFileSync(path.join(ICON_DIR_V, f), "utf8")).join("")
+  : "";
+const ICON_V = assetVer(ICON_SRC_TEXT);
+
 function layout({ title, desc, path: p, body, active = "",
                   extraHead = "", topPage = false }) {
   const fullTitle = title ? `${title} | ${SITE}` : SITE;
@@ -625,11 +645,11 @@ function layout({ title, desc, path: p, body, active = "",
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${SITE}">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"${SITE}","url":"${ORIGIN}/"}</script>
-<link rel="stylesheet" href="/style.css?v=20261207-2">
-<link rel="icon" href="/favicon.ico" sizes="any">
-<link rel="icon" type="image/png" href="/favicon.png">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="manifest" href="/site.webmanifest">
+<link rel="stylesheet" href="/style.css?v=${CSS_V}">
+<link rel="icon" href="/favicon.ico?v=${ICON_V}" sizes="any">
+<link rel="icon" type="image/png" href="/favicon.png?v=${ICON_V}">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=${ICON_V}">
+<link rel="manifest" href="/site.webmanifest?v=${ICON_V}">
 <meta name="theme-color" content="#8b5cf6">
 ${extraHead}${ADSENSE_CODE ? ADSENSE_CODE + "\n" : ""}</head>
 <body>
@@ -646,7 +666,7 @@ ${footerNav}
 <p>${SITE}は個人運営の非公式サイトです。『ひみつのアイプリ』の権利者とは関係ありません。カード画像は出典元（フルアヘッド／ゴールデンホビー）の掲載画像を参照表示しています。</p>
 ${footerMail}</div></footer>
 <nav class="bottom-nav">${nav.bottom}</nav>
-<script src="/assets/app.js?v=20261207-1"></script>
+<script src="/assets/app.js?v=${APP_V}"></script>
 </body>
 </html>`;
 }
@@ -831,6 +851,27 @@ const furimaCovered = pubs.filter((c) => c.furima).length;
 const indexChg = indexNow && indexPrev?.value
   ? (indexNow.value - indexPrev.value) / indexPrev.value * 100 : null;
 
+// ---------- クライアント用データ ----------
+const clientData = {
+  generated: today,
+  cards: pubs.map((c) => ({
+    code: c.code, name: c.name, rarity: c.rarity || "—",
+    cardCode: c.card_code,
+    img: c.image_url ?? null,
+    series: c.series_name, seriesKey: c.series,
+    base: c.basePrice || null,
+    baseLabel: SRC_LABEL[baseSrc(c)],
+    buyFa: c.buyFa?.price ?? null, buyGh: c.buyGh?.price ?? null,
+    chg1: c.chg1, chg7: c.chg7, chg30: c.chg30,
+    judgeKey: c.judge.key, judgeLabel: c.judge.label,
+    url: `/card/${slug(c.code)}/`,
+    hist: baseHist(c).map((h) => [h.date, h.price]),
+  })),
+};
+const CARDS_DATA_JS =
+  "window.AIPRI_DATA = " + JSON.stringify(clientData) + ";\n";
+const DATA_V = assetVer(CARDS_DATA_JS);
+
 page("index.html", "/", "",
   `アイプリカード（ひみつのアイプリ）の買取価格・相場を毎日記録。収録${pubs.length}種、価格指数・高騰下落ランキング・買い時判定。`,
   `<div class="hero">
@@ -898,7 +939,7 @@ page("all-card/index.html", "/all-card/", "カード一覧",
 <p class="muted" id="count"></p>
 <div class="cards" id="results"></div>
 <p style="text-align:center;margin-top:18px"><button class="btn ghost" id="more" type="button">もっと見る</button></p>
-<script src="/assets/cards-data.js?v=20261207-1"></script>
+<script src="/assets/cards-data.js?v=${DATA_V}"></script>
 <script>
 (function(){
   var DATA = window.AIPRI_DATA.cards;
@@ -1036,7 +1077,7 @@ page("compare/index.html", "/compare/", "カード価格の比較",
 <div class="panel"><svg id="chart" viewBox="0 0 880 320" style="width:100%;background:#fff" role="img" aria-label="比較チャート"></svg>
 <div class="legend" id="legend"></div></div>
 <div id="table" style="margin-top:16px"></div>
-<script src="/assets/cards-data.js?v=20261207-1"></script>
+<script src="/assets/cards-data.js?v=${DATA_V}"></script>
 <script>
 (function(){
 var DATA = window.AIPRI_DATA.cards;
@@ -1161,7 +1202,7 @@ page("mylist/index.html", "/mylist/", "マイリスト",
 <p class="muted">カードページの「マイリストに追加」で登録したカードをここでまとめて確認できます。登録内容はこの端末のブラウザ内にだけ保存されます。</p>
 <div id="empty" class="panel muted" style="display:none">まだ登録がありません。<a href="/all-card/">カード一覧</a>から気になるカードを追加してください。</div>
 <div class="cards" id="results"></div>
-<script src="/assets/cards-data.js?v=20261207-1"></script>
+<script src="/assets/cards-data.js?v=${DATA_V}"></script>
 <script>
 (function(){
 var cards = {}; window.AIPRI_DATA.cards.forEach(function(c){ cards[c.code]=c;});
@@ -1329,8 +1370,8 @@ writePage("search/index.html", `<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
 <title>カード一覧 | ${SITE}</title>
 <link rel="canonical" href="${ORIGIN}/all-card/">
-<link rel="icon" href="/favicon.ico" sizes="any">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/favicon.ico?v=${ICON_V}" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=${ICON_V}">
 <meta http-equiv="refresh" content="0; url=/all-card/">
 </head><body><p><a href="/all-card/">カード一覧へ移動します</a></p></body></html>`);
 
@@ -1398,23 +1439,6 @@ page("pr/index.html", "/pr/", "PR表記",
 <h2>価格データとの関係</h2>
 <p>広告の掲載やアフィリエイトによる収益・手数料の有無が、当サイトが記録する価格データ・指数・買い時判定に影響することはありません。価格は出典元の公開価格をそのまま記録しています。</p>`);
 
-// ---------- クライアント用データ ----------
-const clientData = {
-  generated: today,
-  cards: pubs.map((c) => ({
-    code: c.code, name: c.name, rarity: c.rarity || "—",
-    cardCode: c.card_code,
-    img: c.image_url ?? null,
-    series: c.series_name, seriesKey: c.series,
-    base: c.basePrice || null,
-    baseLabel: SRC_LABEL[baseSrc(c)],
-    buyFa: c.buyFa?.price ?? null, buyGh: c.buyGh?.price ?? null,
-    chg1: c.chg1, chg7: c.chg7, chg30: c.chg30,
-    judgeKey: c.judge.key, judgeLabel: c.judge.label,
-    url: `/card/${slug(c.code)}/`,
-    hist: baseHist(c).map((h) => [h.date, h.price]),
-  })),
-};
 
 // ---------- その他ファイル ----------
 // サイトアイコンを dist ルートへ配置する。
@@ -1454,16 +1478,15 @@ writePage("site.webmanifest", JSON.stringify({
   background_color: "#f5f3ff",
   theme_color: "#8b5cf6",
   icons: [
-    { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
-    { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
-    { src: "/icon-maskable-512.png", sizes: "512x512", type: "image/png",
+    { src: `/icon-192.png?v=${ICON_V}`, sizes: "192x192", type: "image/png" },
+    { src: `/icon-512.png?v=${ICON_V}`, sizes: "512x512", type: "image/png" },
+    { src: `/icon-maskable-512.png?v=${ICON_V}`, sizes: "512x512", type: "image/png",
       purpose: "maskable" },
   ],
 }, null, 2) + "\n");
 writePage("style.css", CSS);
 writePage("assets/app.js", APP_JS);
-writePage("assets/cards-data.js",
-  "window.AIPRI_DATA = " + JSON.stringify(clientData) + ";\n");
+writePage("assets/cards-data.js", CARDS_DATA_JS);
 writePage("404.html", layout({
   title: "ページが見つかりません", desc: "お探しのページは見つかりませんでした。",
   path: "/404.html",
