@@ -106,7 +106,9 @@ for (const c of cards) {
 }
 for (const p of priceRows) {
   const c = byCode.get(p.code);
-  if (c && c.hist[p.source]) c.hist[p.source].push(p);
+  // 価格 NULL の行は「価格なし」の記録（ダミー価格の無効化など）。
+  // 履歴には入れない（latest/変動率が NULL で壊れるのを防ぐ）。
+  if (c && c.hist[p.source] && p.price != null) c.hist[p.source].push(p);
 }
 for (const f of furimaRows) {
   const c = byCode.get(f.code);
@@ -205,6 +207,108 @@ const PUBLIC_THRESHOLD = 300;
 const pubs = [...byCode.values()].filter((c) =>
   c.rarity === "★4" || c.rarity === "SP" || c.parallel ||
   (c.variant && c.variant !== "") || c.basePrice >= PUBLIC_THRESHOLD);
+
+// ---------- 品質ガード（PDCA 2026-12-07、全観測所共通） ----------
+// 社長指摘の欠陥の再発防止:
+// (1) 画像なし公開カードがトップのトレンド欄に「画像なし」で載った
+//     → ここで検出し、トップのランキング/トレンド/新着欄から除外する
+//        （カードページ自体はプレースホルダのまま残す）。
+// (2) 売り切れダミー価格（¥99,999 等のセンチネル価格）が販売価格に
+//     混入し、買取価格より安い「販売価格」がランキングに載った
+//     → センチネル価格と「販売 < 買取」の異常を検出して警告する。
+// 警告はビルドログと GitHub Actions の実行サマリーに残し、再発を
+// 社長の目視でなく当日中に気づけるようにする。
+for (const c of pubs) {
+  c.hasImage = !!(c.image_url && String(c.image_url).trim());
+}
+const imagelessPubs = pubs.filter((c) => !c.hasImage);
+const SELL_SOURCES = ["fullahead", "surugaya"];
+const BUY_SOURCES = ["fullahead_buy", "golden", "surugaya_buy"];
+const isSentinelPrice = (p) => p != null && /^9{5,}$/.test(String(p));
+// 価格異常の表示は2段構えにする。「販売 < 買取」全件（買取目安の
+// 見積もりが実売価格を上回る通常ケースを含む）を毎日目立つ警告に
+// 出すと埋もれて再発に気づけなくなるため、::warning:: は欠陥の
+// signature（センチネル価格／買取が販売の2倍以上の大幅逆転）に
+// 絞り、全件は件数と一覧を実行サマリーに残す。
+const sentinelHits = [];
+const inversionHits = [];
+for (const c of pubs) {
+  const lat = {};
+  for (const [src, h] of Object.entries(c.hist)) {
+    const p = latest(h)?.price;
+    if (p != null) lat[src] = p;
+  }
+  for (const [src, p] of Object.entries(lat)) {
+    if (isSentinelPrice(p)) {
+      sentinelHits.push(`${c.code} [${src}] センチネル価格 ¥${p.toLocaleString()}`);
+    }
+  }
+  const sellP = SELL_SOURCES.map((s) => lat[s]).find((p) => p != null);
+  if (sellP != null) {
+    for (const s of BUY_SOURCES) {
+      if (lat[s] != null && lat[s] > sellP) {
+        inversionHits.push(
+          `${c.code} 販売価格 ¥${sellP.toLocaleString()} < 買取[${s}] ¥${lat[s].toLocaleString()}` +
+          (lat[s] >= sellP * 2 ? "（大幅逆転）" : ""));
+      }
+    }
+  }
+}
+const severeHits = [...sentinelHits,
+  ...inversionHits.filter((l) => l.includes("（大幅逆転）"))];
+console.log(`[品質ガード] 画像なし公開カード: ${imagelessPubs.length} 件 / センチネル価格: ${sentinelHits.length} 件 / 販売<買取: ${inversionHits.length} 件（うち大幅逆転 ${severeHits.length - sentinelHits.length} 件）`);
+if (imagelessPubs.length || severeHits.length || inversionHits.length) {
+  const guardLines = [];
+  if (imagelessPubs.length) {
+    guardLines.push(`画像なし公開カード ${imagelessPubs.length} 件（トップ欄から除外）: ` +
+      imagelessPubs.map((c) => c.code).join(", "));
+  }
+  for (const l of severeHits) guardLines.push(`価格異常（要対応）: ${l}`);
+  if (inversionHits.length) {
+    guardLines.push(`販売<買取 ${inversionHits.length} 件: ` + inversionHits.join(" / "));
+  }
+  for (const l of guardLines) {
+    // 目立つ警告は画像なしと価格異常（要対応）だけに絞る
+    if (!l.startsWith("販売<買取")) console.log(`::warning::[品質ガード] ${l}`);
+    console.warn(`⚠⚠⚠ [品質ガード] ${l}`);
+  }
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try {
+      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+        `\n### ⚠ 品質ガード警告\n` +
+        guardLines.map((l) => `- ${l}`).join("\n") + "\n");
+    } catch { /* サマリー書き込み失敗はビルドを止めない */ }
+  }
+}
+
+// 自前配信画像の実在チェック（PDCA 2026-12-07）: /assets/ を指す
+// のにソース（.b64）がリポジトリに無い画像は、生成物に含まれず
+// 永遠に配信されない（ホロカ box-375298 のソース欠落で判明）。
+// 参照されているのに実在しないものをビルド時に警告する。
+const missingAssets = [];
+for (const row of cards) {
+  const u = row.image_url;
+  if (u && u.startsWith("/assets/")) {
+    const rel = u.slice(1);
+    if (!fs.existsSync(path.join(BASE, rel)) &&
+        !fs.existsSync(path.join(BASE, rel + ".b64"))) {
+      missingAssets.push(`${row.code}: ${u}`);
+    }
+  }
+}
+console.log(`[品質ガード] 自前配信画像のソース欠落: ${missingAssets.length} 件`);
+if (missingAssets.length) {
+  const l = `自前配信画像のソース欠落 ${missingAssets.length} 件: ` +
+    missingAssets.join(", ");
+  console.log(`::warning::[品質ガード] ${l}`);
+  console.warn(`⚠⚠⚠ [品質ガード] ${l}`);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try {
+      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+        `\n### ⚠ 品質ガード警告\n- ${l}\n`);
+    } catch { /* サマリー書き込み失敗はビルドを止めない */ }
+  }
+}
 
 const seriesGroups = new Map();
 for (const c of pubs) {
@@ -633,10 +737,10 @@ const byBuyFaDesc = [...pubs].sort((a, b) =>
   (b.buyFa?.price ?? 0) - (a.buyFa?.price ?? 0));
 const byBuyGhDesc = [...pubs].sort((a, b) =>
   (b.buyGh?.price ?? 0) - (a.buyGh?.price ?? 0));
-const movers = pubs.filter((c) => c.chg1 != null && Math.abs(c.chg1) > 0.05);
+const movers = pubs.filter((c) => c.hasImage && c.chg1 != null && Math.abs(c.chg1) > 0.05);
 const risers = [...movers].sort((a, b) => b.chg1 - a.chg1).slice(0, 8);
 const fallers = [...movers].sort((a, b) => a.chg1 - b.chg1).slice(0, 8);
-const newest = [...pubs].sort((a, b) =>
+const newest = [...pubs].filter((c) => c.hasImage).sort((a, b) =>
   b.first_seen.localeCompare(a.first_seen) ||
   (b.basePrice ?? 0) - (a.basePrice ?? 0)).slice(0, 8);
 const faCovered = pubs.filter((c) => c.buyFa).length;
@@ -658,7 +762,7 @@ page("index.html", "/", "",
 </div>
 
 <h2>高額ランキング（買取価格）</h2>
-<div class="cards">${byBaseDesc.slice(0, 12).map((c, i) => cardHtml(c, i + 1, "thumb-l")).join("")}</div>
+<div class="cards">${byBaseDesc.filter((c) => c.hasImage).slice(0, 12).map((c, i) => cardHtml(c, i + 1, "thumb-l")).join("")}</div>
 <p><a href="/ranking/">高額ランキングをもっと見る →</a>　<a href="/all-card/">カード一覧で探す →</a></p>
 
 <h2>高騰トレンド（前日比）</h2>
@@ -1165,7 +1269,6 @@ page("privacy/index.html", "/privacy/", "プライバシーポリシー",
 page("contact/index.html", "/contact/", "お問い合わせ",
   `${SITE}へのお問い合わせ。`,
   `<h1>お問い合わせ</h1>
-<p>当サイトは個人運営のため、専用のお問い合わせフォームは設置していません。</p>
 <p>お問い合わせ：<a href="mailto:a84@muse.ai">a84@muse.ai</a></p>
 <p>価格データの誤り・掲載内容に関するご指摘は、出典元の価格と照合のうえ、次回以降の記録で修正します。価格は1日1回の記録のため、現在の価格と異なる場合があります。あらかじめご了承ください。</p>
 <p>権利者様からの掲載に関するご連絡がありましたら、内容を確認のうえ速やかに対応いたします。</p>
