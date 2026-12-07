@@ -97,7 +97,7 @@ function dateRange(a, b) {
 
 // ---------- 価格履歴の束ねと派生値 ----------
 const HIST_SOURCES = ["surugaya", "fullahead", "fullahead_buy",
-  "golden", "surugaya_buy"];
+  "golden", "surugaya_buy", "furima"];
 const byCode = new Map();
 for (const c of cards) {
   const hist = {};
@@ -177,6 +177,7 @@ const SRC_LABEL = {
   fullahead_buy: "買取価格（フルアヘッド）",
   golden: "買取価格（ゴールデンホビー）",
   surugaya_buy: "買取価格（駿河屋）",
+  furima: "フリマ相場（中央値）",
 };
 function judge(card) {
   const src = baseSrc(card);
@@ -208,6 +209,9 @@ for (const c of byCode.values()) {
   c.buyFa = latest(c.hist.fullahead_buy);
   c.buyGh = latest(c.hist.golden);
   c.buySy = latest(c.hist.surugaya_buy);
+  c.furima = latest(c.hist.furima);
+  c.fstat = c.fstats.length ? c.fstats[c.fstats.length - 1] : null;
+  c.hasFurima = c.fstats.some((f) => f.count > 0);
   c.judge = judge(c);
   const bh = baseHist(c);
   c.chg1 = changePct(bh, 1);
@@ -246,6 +250,10 @@ for (const c of pubs) {
   c.hasImage = !!(c.image_url && String(c.image_url).trim());
 }
 const imagelessPubs = pubs.filter((c) => !c.hasImage);
+// フリマ相場は SELL_SOURCES に入れない：SP・プロモ系はフリマ中央値が
+// ショップ買取表の価格を恒常的に大きく下回る市場構造で、「大幅逆転」が
+// 欠陥でなく日常になるため（実測：カバー116種中27件が逆転、うち多数が
+// 2倍超）。センチネル価格の検出は全履歴ソース走査でフリマにも効く。
 const SELL_SOURCES = ["fullahead", "surugaya"];
 const BUY_SOURCES = ["fullahead_buy", "golden", "surugaya_buy"];
 const isSentinelPrice = (p) => p != null && /^9{5,}$/.test(String(p));
@@ -634,7 +642,7 @@ ${ADSENSE_SLOT_HTML ? `<div class="ad-slot">${ADSENSE_SLOT_HTML}</div>\n` : ""}$
 </main>
 <footer><div class="inner">
 ${footerNav}
-<p>価格データ出典：買取価格は<a href="https://fullahead-buy.com/" rel="nofollow">フルアヘッド</a>と<a href="https://buy-gh.tokyo/" rel="nofollow">ゴールデンホビー</a>の買取表の公開価格を記録したものです。価格は記録時点のもので、現在の価格・在庫を保証しません。</p>
+<p>価格データ出典：フリマ相場は<a href="https://paypayfleamarket.yahoo.co.jp/" rel="nofollow">Yahoo!フリマ</a>の出品中価格（平均・中央値・出品数）、買取価格は<a href="https://fullahead-buy.com/" rel="nofollow">フルアヘッド</a>と<a href="https://buy-gh.tokyo/" rel="nofollow">ゴールデンホビー</a>の買取表の公開価格を記録したものです。価格は記録時点のもので、現在の価格・在庫を保証しません。</p>
 <p>${SITE}は個人運営の非公式サイトです。『ひみつのアイプリ』の権利者とは関係ありません。カード画像は出典元（フルアヘッド／ゴールデンホビー）の掲載画像を参照表示しています。</p>
 ${footerMail}</div></footer>
 <nav class="bottom-nav">${nav.bottom}</nav>
@@ -702,6 +710,8 @@ function cardHtml(c, rank = null, thumbCls = "thumb") {
 ${chipsHtml(c)}
 </div></div>
 <div class="price-row"><span>${esc(SRC_LABEL[src])}</span><span><b>${yen(latest(bh)?.price)}</b> ${chgBadge(c.chg1)}</span></div>
+${c.furima ? `<div class="price-row"><span>フリマ相場</span><span><b>${yen(c.furima.price)}</b> ${chgBadge(changePct(c.hist.furima, 1))}</span></div>
+<div class="price-row"><span>出品数</span><b>${c.fstat ? c.fstat.count + "件" : "—"}</b></div>` : ""}
 <div class="price-row"><span>買取（フルアヘッド）</span><b>${c.buyFa ? yen(c.buyFa.price) : "—"}</b></div>
 <div class="price-row"><span>買取（ゴールデンホビー）</span><b>${c.buyGh ? yen(c.buyGh.price) : "—"}</b></div>
 ${sparkline(bh)}
@@ -714,7 +724,13 @@ function priceChart(series, { height = 220 } = {}) {
   if (!all.length) return "";
   const W = 880, H = height, PL = 74, PR = 12, PT = 12, PB = 26;
   const t0 = Date.parse(firstDate);
-  const t1 = Math.max(Date.parse(today), t0 + 86400000);
+  // 記録が当日分しかない系列でも繰り越しの線が引けるよう、その
+  // 場合のみ右端を1日分広げる（2026-12-07 アイプリで発生）。
+  const needsPad = series.some((s) => {
+    const r = s.hist.filter((h) => h.price != null);
+    return r.length && r[0].date >= today;
+  });
+  const t1 = Math.max(Date.parse(today), t0 + 86400000) + (needsPad ? 86400000 : 0);
   const prices = all.map((h) => h.price).filter((v) => v != null);
   if (!prices.length) return "";
   let min = Math.min(...prices), max = Math.max(...prices);
@@ -727,17 +743,32 @@ function priceChart(series, { height = 220 } = {}) {
     const v = min + (max - min) * f;
     return `<line x1="${PL}" y1="${y(v)}" x2="${W - PR}" y2="${y(v)}" stroke="#ede9fe"/><text x="${PL - 6}" y="${y(v) + 4}" font-size="11" fill="#a8a29e" text-anchor="end">${yen(Math.round(v))}</text>`;
   }).join("");
-  const lines = series.filter((s) => s.hist.length).map((s) => {
-    const dates = dateRange(s.hist[0].date, today);
-    const pts = dates.map((d) => [d, valueAt(s.hist, d)])
-      .filter(([, v]) => v != null)
-      .map(([d, v]) => `${x(d).toFixed(1)},${y(v).toFixed(1)}`);
-    return `<polyline points="${pts.join(" ")}" fill="none" stroke="${s.color}" stroke-width="2.5"/>`;
+  // 描画は「最後に価格が付いた記録を当日まで繰り越し」で行う。
+  // 変化日だけ記録する方式では記録1件の系列が1点ポリラインになり
+  // 線が見えなくなる事故があった（2026-12-07 社長指摘・比較ページ）。
+  // NULL 行は価格なしへの状態変化マーカーで価格の「記録」ではない
+  // ため読み飛ばし、実記録点にはドットを打って判読可能にする。
+  const lines = series.map((s) => {
+    const recs = s.hist.filter((h) => h.price != null);
+    if (!recs.length) return "";
+    const chartVal = (d) => {
+      let v = null;
+      for (const h of s.hist) {
+        if (h.date > d) break;
+        if (h.price != null) v = h.price;
+      }
+      return v;
+    };
+    const dates = dateRange(recs[0].date, recs[0].date >= today ? addDays(today, 1) : today);
+    const pts = dates.map((d) => `${x(d).toFixed(1)},${y(chartVal(d)).toFixed(1)}`);
+    const dots = recs.map((h) =>
+      `<circle cx="${x(h.date).toFixed(1)}" cy="${y(h.price).toFixed(1)}" r="4" fill="${s.color}" stroke="#fff" stroke-width="1.5"/>`);
+    return `<polyline points="${pts.join(" ")}" fill="none" stroke="${s.color}" stroke-width="2.5"/>${dots.join("")}`;
   }).join("");
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;background:#fff" role="img" aria-label="価格推移グラフ">
 ${grid}${lines}
 <text x="${PL}" y="${H - 6}" font-size="11" fill="#a8a29e">${firstDate}</text>
-<text x="${W - PR}" y="${H - 6}" font-size="11" fill="#a8a29e" text-anchor="end">${today}</text>
+<text x="${x(today)}" y="${H - 6}" font-size="11" fill="#a8a29e" text-anchor="end">${today}</text>
 </svg>
 <div class="legend">${series.filter((s) => s.hist.length).map((s) =>
   `<span><span class="sw" style="background:${s.color}"></span>${esc(s.label)}</span>`).join("")}</div>`;
@@ -765,6 +796,7 @@ function indexChart(series, color = "#7c3aed") {
 ${grid}
 <line x1="${PL}" y1="${y(100)}" x2="${W - PR}" y2="${y(100)}" stroke="#d6d3d1" stroke-dasharray="4 4"/>
 <polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="2.5"/>
+${pts0.map((s) => `<circle cx="${x(s.date).toFixed(1)}" cy="${y(s.value).toFixed(1)}" r="4" fill="${color}" stroke="#fff" stroke-width="1.5"/>`).join("")}
 <text x="${PL}" y="${H - 6}" font-size="11" fill="#a8a29e">${firstDate}</text>
 <text x="${W - PR}" y="${H - 6}" font-size="11" fill="#a8a29e" text-anchor="end">${today}</text>
 </svg>`;
@@ -795,6 +827,7 @@ const newest = [...pubs].filter((c) => c.hasImage).sort((a, b) =>
   b.first_seen.localeCompare(a.first_seen) ||
   (b.basePrice ?? 0) - (a.basePrice ?? 0)).slice(0, 8);
 const faCovered = pubs.filter((c) => c.buyFa).length;
+const furimaCovered = pubs.filter((c) => c.furima).length;
 const indexChg = indexNow && indexPrev?.value
   ? (indexNow.value - indexPrev.value) / indexPrev.value * 100 : null;
 
@@ -806,6 +839,7 @@ page("index.html", "/", "",
 <div class="stats">
 <div class="stat"><div class="num">${pubs.length.toLocaleString()}</div><div class="label">収録カード（種）</div></div>
 <div class="stat"><div class="num">${faCovered.toLocaleString()}</div><div class="label">フルアヘッド買取が立ったカード（種）</div></div>
+<div class="stat"><div class="num">${furimaCovered.toLocaleString()}</div><div class="label">フリマ相場が立ったカード（種）</div></div>
 <div class="stat"><div class="num">${todayStored.toLocaleString()}</div><div class="label">本日の変動記録（件）</div></div>
 <div class="stat"><div class="num">${indexNow ? indexNow.value.toFixed(2) : "—"}</div><div class="label">アイプリ指数 ${chgBadge(indexChg)}</div></div>
 <div class="stat"><div class="num">${recordDays}日</div><div class="label">観測日数（更新中）</div></div>
@@ -1052,15 +1086,21 @@ var W=880,H=320,PL=74,PR=12,PT=12,PB=26;
 if (!selected.length){ chart.innerHTML=''; legend.innerHTML=''; table.innerHTML=''; return;}
 var series = selected.map(function(code,i){
 var c = byCode[code];
-var hist = c.hist;
-var base = hist.length? hist[0][1]: 1;
-var pts = hist.map(function(h){
+// 価格が付いた記録だけが実データ点（NULL行は状態変化マーカー）。
+// 記録1件だけのカードでも線とドットが見えるよう、描画側で
+// 「最後の記録価格を範囲末尾まで繰り越し」する（2026-12-07修正）。
+var recs = c.hist.filter(function(h){ return h[1]!=null; });
+var base = recs.length? recs[0][1]: 1;
+var pts = recs.map(function(h){
 return { d:h[0], v: mode.value==='index'? h[1]/base*100: h[1]};
 });
 return { c:c, color:COLORS[i], pts:pts};
 });
 var dates = series.flatMap(function(s){ return s.pts.map(function(p){return p.d;});}).sort();
-var t0 = Date.parse(dates[0]), t1 = Math.max(Date.parse(dates[dates.length-1]), t0+86400000);
+var endD = dates.length? dates[dates.length-1]: null;
+if (window.AIPRI_DATA.generated && (!endD || window.AIPRI_DATA.generated>endD)) endD = window.AIPRI_DATA.generated;
+var t0 = Date.parse(dates[0]), t1 = Math.max(Date.parse(endD), t0+86400000);
+var t1D = endD>dates[0]? endD: new Date(t0+86400000).toISOString().slice(0,10);
 var vals = series.flatMap(function(s){ return s.pts.map(function(p){return p.v;});});
 var min = Math.min.apply(null,vals), max = Math.max.apply(null,vals);
 if (min===max){ min*=0.9; max*=1.1;}
@@ -1075,11 +1115,21 @@ svg += '<line x1="'+PL+'" y1="'+Y(v)+'" x2="'+(W-PR)+'" y2="'+Y(v)+'" stroke="#e
 '<text x="'+(PL-6)+'" y="'+(Y(v)+4)+'" font-size="11" fill="#a8a29e" text-anchor="end">'+fmt(v)+'</text>';
 });
 series.forEach(function(s){
-var pts = s.pts.map(function(p){ return X(p.d).toFixed(1)+','+Y(p.v).toFixed(1);}).join(' ');
-svg += '<polyline points="'+pts+'" fill="none" stroke="'+s.color+'" stroke-width="2.5"/>';
+if (!s.pts.length) return;
+var lp = [];
+s.pts.forEach(function(p,j){
+if (j>0) lp.push(X(p.d).toFixed(1)+','+Y(s.pts[j-1].v).toFixed(1));
+lp.push(X(p.d).toFixed(1)+','+Y(p.v).toFixed(1));
+});
+var last = s.pts[s.pts.length-1];
+if (t1D>last.d) lp.push(X(t1D).toFixed(1)+','+Y(last.v).toFixed(1));
+svg += '<polyline points="'+lp.join(' ')+'" fill="none" stroke="'+s.color+'" stroke-width="2.5"/>';
+s.pts.forEach(function(p){
+svg += '<circle cx="'+X(p.d).toFixed(1)+'" cy="'+Y(p.v).toFixed(1)+'" r="4" fill="'+s.color+'" stroke="#fff" stroke-width="1.5"/>';
+});
 });
 svg += '<text x="'+PL+'" y="'+(H-6)+'" font-size="11" fill="#a8a29e">'+dates[0]+'</text>' +
-'<text x="'+(W-PR)+'" y="'+(H-6)+'" font-size="11" fill="#a8a29e" text-anchor="end">'+dates[dates.length-1]+'</text>';
+'<text x="'+(W-PR)+'" y="'+(H-6)+'" font-size="11" fill="#a8a29e" text-anchor="end">'+endD+'</text>';
 chart.innerHTML = svg;
 legend.innerHTML = series.map(function(s){
 return '<span><span class="sw" style="background:'+s.color+'"></span>'+s.c.name+'</span>';
@@ -1165,12 +1215,15 @@ const bh = baseHist(c);
 const prices = bh.map((h) => h.price);
 page(`card/${slug(c.code)}/index.html`, `/card/${slug(c.code)}/`,
 `${c.name}（${c.card_code}）の価格`,
-`${c.name}（${c.card_code}）の買取価格と価格推移、買い時判定。`,
+`${c.name}（${c.card_code}）の${c.hasFurima ? "フリマ相場・" : ""}買取価格と価格推移、買い時判定。`,
 `<h1>${esc(c.name)}</h1>
 <p>${chipsHtml(c)}
 <span class="chip">${esc(c.card_code)}</span>${c.part ? `<span class="chip">${esc(c.part)}</span>` : ""}</p>
 <p>${thumbHtml(c, "card-photo")}</p>
 <div class="grid2">
+${c.hasFurima ? `<div class="card"><div class="muted">フリマ相場（Yahoo!フリマ中央値）</div>
+<div class="big-price">${c.furima ? yen(c.furima.price) : "—"}</div>
+<div class="muted small">${c.fstat ? `平均 ${yen(c.fstat.mean)}／出品 ${c.fstat.count}件／${c.fstat.date}記録` : "出品なし"} ${chgBadge(changePct(c.hist.furima, 1), "前日比 ")}</div></div>` : ""}
 <div class="card"><div class="muted">買取価格（フルアヘッド）</div>
 <div class="big-price">${c.buyFa ? yen(c.buyFa.price) : "—"}</div>
 <div class="muted small">${c.buyFa ? `${c.buyFa.date}記録` : "価格表示なし"} ${chgBadge(changePct(c.hist.fullahead_buy, 1), "前日比 ")}</div></div>
@@ -1187,14 +1240,20 @@ page(`card/${slug(c.code)}/index.html`, `/card/${slug(c.code)}/`,
 <div class="price-row"><span>7日変動</span><span>${chgBadge(c.chg7) || "—"}</span></div>
 <div class="price-row"><span>30日変動</span><span>${chgBadge(c.chg30) || "—"}</span></div></div>
 </div>
-<p class="muted small" style="margin-top:10px">買取価格は出典ごとに併記しており、店舗によって性質が異なるため単純比較はできません。通常版とパラレル版は分けて集計しています。</p>
+<p class="muted small" style="margin-top:10px">${c.hasFurima ? "フリマ相場はYahoo!フリマに出品中の価格（検索1ページ目、最大100件）の統計です。通常版とパラレル版・サイン版は分けて集計し、同名の再録カードはまとめて集計しています。" : ""}買取価格は出典ごとに併記しており、店舗によって性質が異なるため単純比較はできません。</p>
 <p style="margin-top:14px"><button class="btn ghost" type="button" data-mylist="${esc(c.code)}">☆ マイリストに追加</button>
 <a class="btn ghost" href="/compare/?c=${encodeURIComponent(c.code)}">他のカードと比較</a></p>
 <h2>価格推移</h2>
 <div class="panel">${priceChart([
+{ label: "フリマ相場（中央値）", color: "#db2777", hist: c.hist.furima },
 { label: "買取価格（フルアヘッド）", color: "#7c3aed", hist: c.hist.fullahead_buy },
 { label: "買取価格（ゴールデンホビー）", color: "#2563eb", hist: c.hist.golden },
 ])}</div>
+${c.fstats.some((f) => f.count > 0) ? `<h2>フリマ相場の記録（Yahoo!フリマ）</h2>
+<table><tr><th>記録日</th><th>平均</th><th>中央値</th><th>出品数</th></tr>
+${[...c.fstats].filter((f) => f.count > 0).reverse().map((h) =>
+`<tr><td>${h.date}</td><td>${yen(h.mean)}</td><td>${yen(h.median)}</td><td>${h.count}件</td></tr>`).join("")}
+</table>` : ""}
 ${c.hist.fullahead_buy.length ? `<h2>買取価格の記録（フルアヘッド）</h2>
 <table><tr><th>記録日</th><th>価格</th></tr>
 ${[...c.hist.fullahead_buy].reverse().map((h) =>
@@ -1205,7 +1264,7 @@ ${c.hist.golden.length ? `<h2>買取価格の記録（ゴールデンホビー�
 ${[...c.hist.golden].reverse().map((h) =>
 `<tr><td>${h.date}</td><td>${yen(h.price)}</td></tr>`).join("")}
 </table>` : ""}
-<p class="muted small">価格は変化した日だけ記録しています。記録の無い日は前回記録と同価格です。観測開始 ${c.first_seen}／最終確認 ${c.last_seen}。出典：<a href="https://fullahead-buy.com/" rel="nofollow">フルアヘッド</a>（買取価格）、<a href="https://buy-gh.tokyo/" rel="nofollow">ゴールデンホビー</a>（買取価格）。</p>`);
+<p class="muted small">価格は変化した日だけ記録しています。記録の無い日は前回記録と同価格です。観測開始 ${c.first_seen}／最終確認 ${c.last_seen}。出典：${c.hasFurima ? `<a href="https://paypayfleamarket.yahoo.co.jp/" rel="nofollow">Yahoo!フリマ</a>（フリマ相場）、` : ""}<a href="https://fullahead-buy.com/" rel="nofollow">フルアヘッド</a>（買取価格）、<a href="https://buy-gh.tokyo/" rel="nofollow">ゴールデンホビー</a>（買取価格）。</p>`);
 }
 
 // ---------- ランキング ----------
@@ -1290,6 +1349,7 @@ page("about/index.html", "/about/", "このサイトについて",
 </ul>
 <h2>価格データの出典</h2>
 <ul>
+<li><b>フリマ相場</b>：<a href="https://paypayfleamarket.yahoo.co.jp/" rel="nofollow">Yahoo!フリマ</a>に出品中の価格の統計（平均・中央値・出品数）。カードごとに検索し、通常版とパラレル版・サイン版を分けて集計しています。検索1ページ目（最大100件）が対象です。同名の再録カード（弾違い・プロモ版など）は出品タイトルで区別できないため、まとめて集計します</li>
 <li><b>買取価格（フルアヘッド）</b>：<a href="https://fullahead-buy.com/" rel="nofollow">フルアヘッド</a>の買取表（アイプリ）。同店が公表する実際の買取価格です</li>
 <li><b>買取価格（ゴールデンホビー）</b>：<a href="https://buy-gh.tokyo/" rel="nofollow">ゴールデンホビー</a>の買取価格一覧。同店が公表する実際の買取価格です</li>
 <li><b>カード画像</b>：フルアヘッド／ゴールデンホビーの掲載画像を参照表示しています</li>
