@@ -15,6 +15,13 @@ OA{弾} ほか、レアリティ ★2〜★4・SP・サイン、パラレル＝�
   - golden: ゴールデンホビー買取価格一覧 (buy-gh.tokyo、Shopify)。
     collections/buy-himitsu-no-aipri の products.json を全ページ
     取得。タグに 品番・レアリティ・特別カード種別 が入る。
+  - furima: Yahoo!フリマ (paypayfleamarket.yahoo.co.jp) の出品中
+    価格の統計（平均・中央値・出品数）。社長承認 2026-12-07 で追加。
+    対象は買取価格が付いたカード（=マスタ全種）のみ。アイカツ版と
+    違い型番は出品タイトルにほぼ現れないため、クエリは
+    「アイプリ＋コーデ名（キャラ名括弧を除いた名前）」とし、
+    タイトル照合はコーデ名の最長一致＋キャラ名・パラレル・サイン
+    の分離で行う（詳細は furima_stats_for のコメント参照）。
   - surugaya: 【対象外】2026-12-07 の社長決定で駿河屋は v1 の
     範囲から外れた（ブラウザ収集のトークンコスト回避のため。
     実測でもデータセンター系 IP には Cloudflare チャレンジで
@@ -42,6 +49,7 @@ import json
 import os
 import re
 import sqlite3
+import statistics
 import sys
 import time
 import unicodedata
@@ -607,6 +615,304 @@ def collect_all(today, conn):
     return cards
 
 
+# ---------- Yahoo!フリマ ----------
+FURIMA_SEARCH = "https://paypayfleamarket.yahoo.co.jp/search/"
+
+# フリマ検索のリクエスト間隔（秒）。取得時間と合わせて実効
+# 約5〜6秒/件になる。人間の検索閲覧の範囲に収める設計値
+# （アイカツ観測所と同一）。
+FURIMA_INTERVAL = 4.0
+
+
+def furima_search(keyword):
+    """検索1ページ目（最大100件）の出品 [(id, title, price)]。
+
+    ヒット0件は HTTP 404 で返るため、出品なしとして [] を返す。
+    （アイカツ観測所と同一実装）
+    """
+    url = FURIMA_SEARCH + urllib.parse.quote(keyword)
+    req = urllib.request.Request(url, headers={
+        "User-Agent": UA, "Accept-Language": "ja"})
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            h = r.read().decode("utf-8", errors="ignore")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return []
+        raise
+    items = {}
+    for im in re.finditer(
+            r'\{"id":"(z\d+)","title":"((?:[^"\\]|\\.)*)","price":(\d+)', h):
+        title = im.group(2)
+        if "\\u" in title:
+            title = title.encode().decode("unicode_escape", errors="ignore")
+        items[im.group(1)] = (title, int(im.group(3)))
+    return [(i, t, p) for i, (t, p) in items.items()]
+
+
+def name_core(name):
+    """カード名からキャラ名括弧を除いたコーデ名を返す。
+
+    'ポッピンハートバズリウム(ひまり)【あおい】' →
+    'ポッピンハートバズリウム'。括弧は最初の '(' / '（' 以降を
+    全て落とす（キャラ名・付記はそこから後ろにしか無い）。
+    """
+    n = norm(name)
+    cut = len(n)
+    for ch in ("(", "（"):
+        i = n.find(ch)
+        if i >= 0:
+            cut = min(cut, i)
+    return n[:cut].strip()
+
+
+def name_char(name):
+    """カード名のキャラ名（最初の括弧内文字列の先頭トークン）。
+
+    '(ひまり ぷにるんず)' → 'ひまり'、'(つむぎ(プリンセスver.))'
+    → 'つむぎ'。括弧が無ければ ''。
+    """
+    n = norm(name)
+    m = re.search(r"[(（]([^()（）]*)", n)
+    if not m:
+        return ""
+    inner = m.group(1).strip()
+    if not inner:
+        return ""
+    return re.split(r"[\s　]", inner)[0]
+
+
+def _match_norm(s):
+    """タイトル照合用の正規化：NFKC＋空白と「！/!」を除去する。
+
+    出品タイトルは『ときせんひよりんコーデ』のように空白を
+    落としたり、『ハッピーバースデーえる』のように「！」を
+    落としたりするため、そのままでは名前と一致しない。
+    """
+    t = unicodedata.normalize("NFKC", s or "")
+    return re.sub(r"[\s　！!]+", "", t)
+
+
+# セット売り等のタイトルは単品相場に混ぜない（アイカツと同一）。
+SET_WORDS = ("セット", "一式", "コンプリート", "まとめ売り", "まとめ")
+# アイプリバースのプリフォト（写真商品）は観測対象外の別商品。
+VERSE_WORDS = ("プリフォト",)
+# 名前に付く特殊版マーカー。タイトル側と名前側で有無が食い違う
+# 出品は別版として扱う。
+SPECIAL_MARKERS = ("ぷにるんず", "手つなぎ")
+
+
+def _furima_context(conn):
+    """タイトル照合に使う全体文脈を cards テーブルから作る。
+
+    - cores: 正規化コーデ名 → カード行リスト（最長一致判定用）
+    - core_chars: 正規化コーデ名 → そのコーデのキャラ名集合
+    - all_chars: 全カードのキャラ名集合
+    - sign_colors: サイン種別の色部分（金/青/ピンク…）の集合
+    """
+    rows = conn.execute(
+        "SELECT code, name, card_code, parallel, variant FROM cards"
+    ).fetchall()
+    cores = {}
+    core_chars = {}
+    all_chars = set()
+    sign_colors = set()
+    for code, name, card_code, parallel, variant in rows:
+        cn = _match_norm(name_core(name))
+        cores.setdefault(cn, []).append({
+            "code": code, "name": name, "card_code": card_code,
+            "parallel": parallel, "variant": variant or "",
+        })
+        ch = name_char(name)
+        if ch:
+            core_chars.setdefault(cn, set()).add(ch)
+            all_chars.add(ch)
+        if variant and variant.endswith("サイン"):
+            sign_colors.add(variant[:-len("サイン")])
+    return {"cores": cores, "core_chars": core_chars,
+            "all_chars": all_chars, "sign_colors": sign_colors}
+
+
+def furima_stats_for(items, card, ctx):
+    """出品リストから対象カード分を絞り、統計を返す。
+
+    絞り込み（2026-12-07 実測に基づく設計）:
+    - コーデ名（キャラ名括弧を除いた名前）がタイトルに含まれる
+      こと。前方一致で別コーデ（『…ミント』等）に化ける出品は、
+      呼び出し側で「最長一致したコーデ名の出品だけ」を渡すため
+      ここでは扱わない。
+    - 型番がタイトルに明記され、かつ自カードの型番でない出品は
+      別カードとして除外する（OA/APR 系は型番入り出品が実在）。
+    - セット売り・複数枚売り・プリフォト（バース）は除外。
+    - パラレルは「パラレル」の有無、サイン版は「サイン」の有無と
+      色表記で分離する。通常版にサイン入り出品は混ぜない。
+    - キャラ名がタイトル（コーデ名を除いた部分）に明記されて
+      いれば、そのキャラのカードにだけ寄せる。明記が無い出品は、
+      そのコーデのキャラが1種しかいない場合だけ採用する
+      （キャラ違いを区別できないため）。
+    - 同名の再録（弾違い・プロモ版など、出品タイトルで区別
+      できないもの）は分離せず、同じ統計を共有する。
+    戻り値: (mean, median, count) / 出品なしは None。
+    """
+    core_n = _match_norm(name_core(card["name"]))
+    char = name_char(card["name"])
+    own_code = (card["card_code"] or "").upper()
+    variant = card.get("variant") or ""
+    sel = []
+    for _id, title, price in items:
+        t = norm(title)
+        tn = _match_norm(title)
+        if not core_n or core_n not in tn:
+            continue
+        if any(w in t for w in SET_WORDS):
+            continue
+        m = re.search(r"(\d+)\s*枚", t)
+        if m and int(m.group(1)) >= 2:
+            continue
+        if any(w in t for w in VERSE_WORDS):
+            continue
+        codes = re.findall(r"[A-Z]{1,4}\d*M?-\d{1,3}P?", t.upper())
+        if codes and own_code not in codes \
+                and (own_code + "P") not in codes:
+            continue
+        if ("パラレル" in t) != bool(card["parallel"]):
+            continue
+        is_sign = "サイン" in t
+        if variant:
+            if not is_sign:
+                continue
+            color = variant[:-len("サイン")] \
+                if variant.endswith("サイン") else ""
+            mentioned = [c for c in ctx["sign_colors"]
+                         if c and ((c + "サイン") in t
+                                   or ("サイン" + c) in t)]
+            if mentioned and color not in mentioned:
+                continue
+        elif is_sign:
+            continue
+        bad_marker = False
+        for mk in SPECIAL_MARKERS:
+            if (mk in t) != (mk in (card["name"] or "")):
+                bad_marker = True
+                break
+        if bad_marker:
+            continue
+        if char:
+            rest = tn.replace(core_n, "", 1)
+            if char not in rest:
+                others = [c for c in ctx["all_chars"]
+                          if c != char and c in rest]
+                if others:
+                    continue
+                if len(ctx["core_chars"].get(core_n, set())) > 1:
+                    continue
+        sel.append(price)
+    if not sel:
+        return None
+    return (round(statistics.mean(sel)), int(statistics.median(sel)),
+            len(sel))
+
+
+def furima_query(card):
+    """カードの検索クエリ。型番はタイトルにほぼ現れず単独検索は
+    ノイズしか返さない（実測）ため、『アイプリ＋コーデ名』にする。
+    """
+    return "アイプリ " + name_core(card["name"])
+
+
+def collect_furima(today, conn, cards, limit=None,
+                   interval=FURIMA_INTERVAL, codes=None):
+    """買取価格が付いたカードについてフリマ相場を記録する。
+
+    対象は prices に価格行があるカードだけ（=買取データのある
+    カード。マスタ全種が該当する想定）。同一クエリ（コーデ名）の
+    カードは1リクエストにまとめ、出品ごとに「最長一致した
+    コーデ名」を確定してからカード別に集計する（前方一致の
+    別コーデへの誤配防止）。
+    """
+    ctx = _furima_context(conn)
+    if cards is None:
+        # 買取収集が失敗した場合は DB のマスタから対象を組む
+        cards = {r["code"]: r for rows in ctx["cores"].values()
+                 for r in rows}
+    priced = {r[0] for r in conn.execute(
+        "SELECT DISTINCT code FROM prices WHERE price IS NOT NULL")}
+    targets = [c for c in cards.values() if c["code"] in priced]
+    if codes is not None:
+        targets = [c for c in targets if c["code"] in codes]
+    groups = {}
+    for c in targets:
+        groups.setdefault(furima_query(c), []).append(c)
+    queries = sorted(groups)
+    if limit:
+        queries = queries[:limit]
+    print("furima: %d unique queries for %d cards (interval %.1fs)"
+          % (len(queries), len(targets), interval), flush=True)
+    core_list = sorted(ctx["cores"], key=len, reverse=True)
+    stored = 0
+    with_price = 0
+    errors = 0
+    for i, q in enumerate(queries):
+        try:
+            items = furima_search(q)
+        except Exception as e:
+            print("furima: query %r FAILED %s" % (q, e), file=sys.stderr,
+                  flush=True)
+            errors += 1
+            items = []
+            time.sleep(10)
+        # 出品ごとに最長一致コーデ名を確定し、このクエリの
+        # コーデ名と一致する出品だけを対象にする
+        group_core = _match_norm(name_core(groups[q][0]["name"]))
+        matched = []
+        for it in items:
+            tn = _match_norm(it[1])
+            best = None
+            for cn in core_list:
+                if cn and cn in tn:
+                    best = cn
+                    break
+            if best == group_core:
+                matched.append(it)
+        for c in groups[q]:
+            st = furima_stats_for(matched, c, ctx) if matched else None
+            if st is None:
+                mean = median = None
+                count = 0
+            else:
+                mean, median, count = st
+                with_price += 1
+            prev = conn.execute(
+                """SELECT mean, median, count FROM furima_stats
+                   WHERE code = ? ORDER BY date DESC LIMIT 1""",
+                (c["code"],)).fetchone()
+            if prev and tuple(prev) == (mean, median, count):
+                continue
+            conn.execute(
+                """INSERT OR REPLACE INTO furima_stats
+                   (code, date, mean, median, count)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (c["code"], today, mean, median, count))
+            stored += 1
+            if count > 0:
+                store_price(conn, c["code"], "furima", today, median,
+                            count)
+        conn.commit()
+        if (i + 1) % 25 == 0:
+            print("furima: %d/%d queries done (with_price=%d stored=%d "
+                  "errors=%d)" % (i + 1, len(queries), with_price, stored,
+                                  errors), flush=True)
+        if i + 1 < len(queries):
+            time.sleep(interval)
+    record_run(conn, today, "furima", len(queries), stored,
+               "cards_with_price=%d errors=%d interval=%.1fs"
+               % (with_price, errors, interval))
+    print("furima: done queries=%d cards_with_price=%d stored=%d "
+          "errors=%d" % (len(queries), with_price, stored, errors),
+          flush=True)
+    return with_price
+
+
 # ---------- 画像の自前配信 (selfhost) ----------
 # 他観測所と同方式：画像が無い／死んでいるカードの画像を取得して
 # JPG 化し、リポジトリ同梱 (assets/card-img/<slug>.jpg.b64) に
@@ -756,8 +1062,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("source",
                     choices=["fullahead_buy", "golden", "surugaya",
-                             "all", "selfhost"])
+                             "buy", "furima", "all", "selfhost"])
     ap.add_argument("--date", default=None)
+    ap.add_argument("--furima-limit", type=int, default=None,
+                    help="フリマ検索クエリ数の上限（テスト用）")
+    ap.add_argument("--furima-interval", type=float,
+                    default=FURIMA_INTERVAL)
     args = ap.parse_args()
     today = args.date or datetime.datetime.now(
         datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d")
@@ -766,15 +1076,31 @@ def main():
     conn = sqlite3.connect(DB_PATH)
     conn.executescript(SCHEMA)
 
-    if args.source in ("fullahead_buy", "golden", "surugaya", "all"):
-        collect_all(today, conn)
+    failed = []
+    cards = None
+    if args.source in ("fullahead_buy", "golden", "surugaya", "buy",
+                       "furima", "all"):
+        try:
+            cards = collect_all(today, conn)
+        except Exception as e:
+            print("buy: FAILED %s" % e, file=sys.stderr)
+            failed.append("buy")
+    if args.source in ("furima", "all"):
+        try:
+            collect_furima(today, conn, cards,
+                           limit=args.furima_limit,
+                           interval=args.furima_interval)
+        except Exception as e:
+            # フリマ相場は追加データのため、失敗しても買取収集の
+            # 成果（と日次ジョブ全体）は止めない
+            print("furima: FAILED %s" % e, file=sys.stderr)
     if args.source in ("all", "selfhost"):
         try:
             selfhost_images(conn, today)
         except Exception as e:
             print("selfhost: FAILED %s" % e, file=sys.stderr)
     conn.close()
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
