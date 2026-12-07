@@ -119,6 +119,15 @@ for (const f of furimaRows) {
 function latest(hist) {
   return hist.length ? hist[hist.length - 1] : null;
 }
+// 最後に「価格が付いていた」記録の価格。最新行が価格なし（NULL）の
+// 状態変化マーカーだと、価格実績のあるカードが「価格なし」に化ける。
+// 公開判定はこちらを使う（下記参照）。
+function lastKnownPrice(hist) {
+  for (let i = hist.length - 1; i >= 0; i--) {
+    if (hist[i].price != null) return hist[i].price;
+  }
+  return null;
+}
 // 変化記録方式のため、任意日の価格は「その日以前の最終記録」で引く
 function valueAt(hist, date) {
   let v = null;
@@ -205,6 +214,14 @@ for (const c of byCode.values()) {
   c.chg7 = changePct(bh, 7);
   c.chg30 = changePct(bh, 30);
   c.basePrice = c.buyFa?.price ?? c.buyGh?.price ?? 0;
+  // 公開判定用の価格（2026-12-07 PDCA、他観測所の403事故の横展開）:
+  // 最新行ではなく「最後に確認できた買取価格」の最大値で判定する。
+  // 最新行ベースだと、価格実績のあるカードが状態変化の NULL 行ひとつで
+  // 非公開化し、ページが差分同期で削除され得る。表示・指数に使う
+  // basePrice は従来どおり最新行ベースで、変えるのは公開判定だけ。
+  const buySignals = [lastKnownPrice(c.hist.fullahead_buy),
+    lastKnownPrice(c.hist.golden)].filter((p) => p != null);
+  c.pubPrice = buySignals.length ? Math.max(...buySignals) : 0;
 }
 // 公開フィルタ（2026-12-07 決定、STATUS.md 参照）:
 // アイプリは大半が ¥100〜¥2,000 の価格帯のため、ラブカ式の
@@ -213,7 +230,8 @@ for (const c of byCode.values()) {
 const PUBLIC_THRESHOLD = 300;
 const pubs = [...byCode.values()].filter((c) =>
   c.rarity === "★4" || c.rarity === "SP" || c.parallel ||
-  (c.variant && c.variant !== "") || c.basePrice >= PUBLIC_THRESHOLD);
+  (c.variant && c.variant !== "") || c.pubPrice >= PUBLIC_THRESHOLD);
+for (const c of pubs) c.isPublic = true;
 
 // ---------- 品質ガード（PDCA 2026-12-07、全観測所共通） ----------
 // 社長指摘の欠陥の再発防止:
@@ -307,6 +325,32 @@ console.log(`[品質ガード] 自前配信画像のソース欠落: ${missingAs
 if (missingAssets.length) {
   const l = `自前配信画像のソース欠落 ${missingAssets.length} 件: ` +
     missingAssets.join(", ");
+  console.log(`::warning::[品質ガード] ${l}`);
+  console.warn(`⚠⚠⚠ [品質ガード] ${l}`);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try {
+      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+        `\n### ⚠ 品質ガード警告\n- ${l}\n`);
+    } catch { /* サマリー書き込み失敗はビルドを止めない */ }
+  }
+}
+
+// 価格があるのに非公開のカードの検出（PDCA 2026-12-07、横展開）:
+// 公開判定の価格定義が壊れると、価格実績のあるカードのページが生成
+// されなくなり、差分同期でライブから削除されてリンク切れ（403）に
+// なる（ラブカ9件・ホロカ63件で発生）。しきい値以上の価格シグナルが
+// あるのに非公開のカードがいたら警告する。公開判定を lastKnownPrice
+// ベースにした現行では構造的に 0 件のはずの回帰ガード。
+const pricedUnpublished = [...byCode.values()].filter((c) => {
+  if (c.isPublic) return false;
+  const sig = [lastKnownPrice(c.hist.fullahead_buy),
+    lastKnownPrice(c.hist.golden)].filter((p) => p != null);
+  return sig.length && Math.max(...sig) >= PUBLIC_THRESHOLD;
+});
+console.log(`[品質ガード] 価格があるのに非公開のカード: ${pricedUnpublished.length} 件`);
+if (pricedUnpublished.length) {
+  const l = `価格があるのに非公開のカード ${pricedUnpublished.length} 件（ページ未生成＝リンク切れの恐れ）: ` +
+    pricedUnpublished.map((c) => c.code).join(", ");
   console.log(`::warning::[品質ガード] ${l}`);
   console.warn(`⚠⚠⚠ [品質ガード] ${l}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
@@ -1374,3 +1418,56 @@ writePage("sitemap.xml",
   `\n</urlset>\n`);
 
 console.log(`generated: ${sitemapUrls.length} pages (cards=${pubs.length}, series=${seriesList.length}, rarities=${rarityList.length}, indexMembers=${indexMembers.length}) -> ${DIST}`);
+
+// ---------- リンク整合性ガード（PDCA 2026-12-07、全観測所共通） ----------
+// 生成した全 HTML の内部リンク（href="/..."）が、生成物ファイルとして
+// 実在するかを生成直後に総点検する。ハブページ欠落や、非公開化で消えた
+// カードページへのリンク残りは、社長の実機タップで初めて発覚してきた
+// ため、ビルド時に機械検出する。
+{
+  const htmlFiles = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith(".html")) htmlFiles.push(p);
+    }
+  };
+  walk(DIST);
+  const resolveInternal = (raw) => {
+    const p = raw.split("#")[0].split("?")[0];
+    if (!p) return true;
+    if (p === "/") return fs.existsSync(path.join(DIST, "index.html"));
+    const rel = p.replace(/^\//, "");
+    if (p.endsWith("/")) return fs.existsSync(path.join(DIST, rel, "index.html"));
+    if (rel.split("/").pop().includes("."))
+      return fs.existsSync(path.join(DIST, rel));
+    return fs.existsSync(path.join(DIST, rel, "index.html")) ||
+      fs.existsSync(path.join(DIST, rel));
+  };
+  const deadLinks = new Map(); // href -> 参照元ページ数
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    for (const m of html.matchAll(/href="(\/[^"]*)"/g)) {
+      const href = m[1];
+      if (href.startsWith("//")) continue;
+      if (!resolveInternal(href)) {
+        deadLinks.set(href, (deadLinks.get(href) || 0) + 1);
+      }
+    }
+  }
+  console.log(`[リンクガード] 内部リンク総点検: 対象 ${htmlFiles.length} ページ / リンク切れ ${deadLinks.size} 件`);
+  if (deadLinks.size) {
+    const list = [...deadLinks.entries()]
+      .map(([h, n]) => `${h}（${n}ページから参照）`).join(", ");
+    const l = `内部リンク切れ ${deadLinks.size} 件: ${list}`;
+    console.log(`::warning::[リンクガード] ${l}`);
+    console.warn(`⚠⚠⚠ [リンクガード] ${l}`);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      try {
+        fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+          `\n### ⚠ リンクガード警告\n- ${l}\n`);
+      } catch { /* サマリー書き込み失敗はビルドを止めない */ }
+    }
+  }
+}
