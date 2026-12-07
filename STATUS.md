@@ -43,13 +43,14 @@
 - [x] 収集器 scripts/collect.py（FA裏側API＋GH products.json。駿河屋は決定により日次収集から除外）
 - [x] 初回収集（2026-12-07、最終形）：FA 705/705行・GH 484/484行、マスタ **784種**（★4 566 / SP 146 / ★3 31 / ★2 3 / レアリティなし 38、パラレル85種、サイン27種、シリーズ44種、「その他」シリーズ0件、全種画像あり）。価格：fullahead_buy 705件 / golden 484件。収集中に直した不具合：①【パラレル】接頭辞（作品名の後ろ含む）で123件を取りこぼし ②APR3M/OA1M（ミルフィー版）型番が正規表現外 ③SP型番（数字なし）が正規表現の必須数字で脱落。いずれも修正＋DB作り直しで解消し、最終収集は全源で件数が完全一致。
 - [x] 生成器 scripts/generate_site.mjs（紫アクセント、基準価格＝買取フルアヘッド→ゴールデンホビー、出典表記は実源のみ・駿河屋なし）
-- [x] 仮アイコン（紫グラデーション＋白星。キャラクター選定は社長判断事項）
+- [x] アイコン：当初は仮アイコン（紫グラデーション＋白星）を置いたが、社長がキャラクターを「成瀬なる」で指定し、生成した彩瀬なるアイコンを **2026-12-07 11:41 に社長承認（「良いねぇ」）**。assets/icon/*.b64 と scripts/make_icon.py をなる版に差し替え、原画アーカイブ icon-ai/naru-icon-source.webp.b64 と共に push 済み（本記録のpush）。なお「成瀬なる」はアイプリ本編の登場キャラではなく、同プリティーシリーズ『プリティーリズム・レインボーライブ』の主人公・彩瀬なる（ファン表記「成瀬なる」）として生成した旨は社長に確認済みで、その前提で承認された。
 - [x] 楽天 関連商品リスト（7件、実商品で作成済み）
 - [x] 初回ビルド・検証（2026-12-07）：**793ページ**（カード732＋ハブ等）。トップ＝タイトル/og:site_name/指数100.00/フッター規則（トップにメール・プライバシー等なし）確認、カードページ（通常・パラレル）確認、AdSenseコード混入確認、dist内に「駿河屋」の文字列ゼロを確認、cards-data.js 732件パース確認、db_io dump→restore で 784種/1,189価格の往復確認。
 - [x] GitHub リポジトリ doujin-zukan/aipri-kansoku（private）作成＋プロジェクト一式の初回push（2026-12-07、push-files 一括16ファイル。deploy-staging/ はローカル保持、.gitignore 対象の site-build/・data/raw/・data/kansoku.db・__pycache__ は含まない）
-- [ ] 【残】日次ワークフローを Web UI で作成：deploy-staging/daily.yml を .github/workflows/daily.yml として登録（05:15 JST）
-- [ ] 【残】シークレット登録：FTP_HOST=sv17044.xserver.jp / FTP_USER=aipri@kurousagi-investor.com / FTP_PASSWORD=共通パスワード / ADSENSE_CODE=adsense-code.html の中身
-- [ ] 【残】Xserver サブドメイン aipri.kurousagi-investor.com ＋ 無料SSL ＋ FTPサブアカウント aipri@kurousagi-investor.com → **パネル作業のため親へ引き継ぎ**
+- [x] 日次ワークフローを Web UI で作成（2026-12-07、.github/workflows/daily.yml、commit ec35161。05:15 JST、内容は deploy-staging/daily.yml と同一）
+- [x] シークレット登録（2026-12-07）：FTP_HOST=sv17044.xserver.jp / FTP_USER=aipri@kurousagi-investor.com / ADSENSE_CODE=adsense-code.html の中身（bare版）の3件は登録済み
+- [ ] 【残】シークレット FTP_PASSWORD（共通パスワード）→ **社長本人の入力が必要**
+- [ ] 【残】Xserver サブドメイン aipri.kurousagi-investor.com ＋ 無料SSL ＋ FTPサブアカウント aipri@kurousagi-investor.com → **パネル作業（ログイン時に社長の認証コードが必要）**
 - [ ] 【残】ワークフロー初回実行 → 初回デプロイと実地確認（タイトル/og/カードページ/AdSense/sitemap.xml）→ GSCサイトマップ送信（上記インフラ完了後）
 
 ## 運用メモ
