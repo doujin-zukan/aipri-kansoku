@@ -222,15 +222,14 @@ for (const c of byCode.values()) {
   const buySignals = [lastKnownPrice(c.hist.fullahead_buy),
     lastKnownPrice(c.hist.golden)].filter((p) => p != null);
   c.pubPrice = buySignals.length ? Math.max(...buySignals) : 0;
+  c.hasBuySignal = buySignals.length > 0;
 }
-// 公開フィルタ（2026-12-07 決定、STATUS.md 参照）:
-// アイプリは大半が ¥100〜¥2,000 の価格帯のため、ラブカ式の
-// 高額しきい値は使わない。高レアリティ（★4・SP）・サイン版・
-// パラレル版は常時公開し、それ以外は基準価格 ¥300 以上を公開。
-const PUBLIC_THRESHOLD = 300;
-const pubs = [...byCode.values()].filter((c) =>
-  c.rarity === "★4" || c.rarity === "SP" || c.parallel ||
-  (c.variant && c.variant !== "") || c.pubPrice >= PUBLIC_THRESHOLD);
+// 公開フィルタ（2026-12-07 社長決定：金額しきい値を廃止、全観測所で統一）:
+// 買取出典（フルアヘッド買取／ゴールデンホビー）で一度でも価格が付いた
+// カードは金額にかかわらず全て公開し、価格データが一度も無いカードだけ
+// を非公開にする。旧ルール（高レアリティ・サイン版・パラレル版は常時
+// 公開、それ以外は買取価格 ¥300 以上）は廃止した。
+const pubs = [...byCode.values()].filter((c) => c.hasBuySignal);
 for (const c of pubs) c.isPublic = true;
 
 // ---------- 品質ガード（PDCA 2026-12-07、全観測所共通） ----------
@@ -338,14 +337,14 @@ if (missingAssets.length) {
 // 価格があるのに非公開のカードの検出（PDCA 2026-12-07、横展開）:
 // 公開判定の価格定義が壊れると、価格実績のあるカードのページが生成
 // されなくなり、差分同期でライブから削除されてリンク切れ（403）に
-// なる（ラブカ9件・ホロカ63件で発生）。しきい値以上の価格シグナルが
-// あるのに非公開のカードがいたら警告する。公開判定を lastKnownPrice
-// ベースにした現行では構造的に 0 件のはずの回帰ガード。
+// なる（ラブカ9件・ホロカ63件で発生）。一度でも買取価格シグナルがある
+// （＝現行ルールでは公開のはず）なのに非公開のカードがいたら警告する。
+// 検出条件は公開判定と同一のため構造的に 0 件のはずの回帰ガード。
 const pricedUnpublished = [...byCode.values()].filter((c) => {
   if (c.isPublic) return false;
   const sig = [lastKnownPrice(c.hist.fullahead_buy),
     lastKnownPrice(c.hist.golden)].filter((p) => p != null);
-  return sig.length && Math.max(...sig) >= PUBLIC_THRESHOLD;
+  return sig.length > 0;
 });
 console.log(`[品質ガード] 価格があるのに非公開のカード: ${pricedUnpublished.length} 件`);
 if (pricedUnpublished.length) {
