@@ -849,8 +849,14 @@ const byBuyFaDesc = [...pubs].sort((a, b) =>
 const byBuyGhDesc = [...pubs].sort((a, b) =>
   (b.buyGh?.price ?? 0) - (a.buyGh?.price ?? 0));
 const movers = pubs.filter((c) => c.hasImage && c.chg1 != null && Math.abs(c.chg1) > 0.05);
-const risers = [...movers].sort((a, b) => b.chg1 - a.chg1).slice(0, 8);
-const fallers = [...movers].sort((a, b) => a.chg1 - b.chg1).slice(0, 8);
+// 高騰/下落は符号で分けてから並べる。混在プールの両端を切ると、片方向の
+// 該当が8件未満（0件の日は特に）の日に反対向きのカードが混入する
+// （2026-12-08 ラブカで社長発見：下落トレンド1位に +20.0% の上昇カード）。
+// バッジ（chg1 の符号）と欄の向きが常に一致するよう、選定時点で分離する。
+const risers = movers.filter((c) => c.chg1 > 0.05)
+  .sort((a, b) => b.chg1 - a.chg1).slice(0, 8);
+const fallers = movers.filter((c) => c.chg1 < -0.05)
+  .sort((a, b) => a.chg1 - b.chg1).slice(0, 8);
 const newest = [...pubs].filter((c) => c.hasImage).sort((a, b) =>
   b.first_seen.localeCompare(a.first_seen) ||
   (b.basePrice ?? 0) - (a.basePrice ?? 0)).slice(0, 8);
@@ -919,12 +925,12 @@ page("index.html", "/", "",
 <h2>高騰トレンド（前日比）</h2>
 ${risers.length
     ? `<div class="cards">${risers.map((c, i) => cardHtml(c, i + 1)).join("")}</div>`
-    : `<div class="panel muted">観測${recordDays}日目のため、変動ランキングは価格の変化が記録され次第表示します（高騰・下落は履歴2日目以降に有効化）。</div>`}
+    : `<div class="panel muted">${movers.length ? "前日比で価格が上昇したカードはありませんでした。" : `観測${recordDays}日目のため、変動ランキングは価格の変化が記録され次第表示します（高騰・下落は履歴2日目以降に有効化）。`}</div>`}
 
 <h2>下落トレンド（前日比）</h2>
 ${fallers.length
     ? `<div class="cards">${fallers.map((c, i) => cardHtml(c, i + 1)).join("")}</div>`
-    : `<div class="panel muted">観測${recordDays}日目のため、変動ランキングは価格の変化が記録され次第表示します。</div>`}
+    : `<div class="panel muted">${movers.length ? "前日比で価格が下落したカードはありませんでした。" : `観測${recordDays}日目のため、変動ランキングは価格の変化が記録され次第表示します。`}</div>`}
 
 <h2>新着収録カード<a class="more-link" href="/all-card/">もっと見る</a></h2>
 <div class="hscroll hscroll-cards">${newest.map((c) => cardHtml(c)).join("")}</div>
