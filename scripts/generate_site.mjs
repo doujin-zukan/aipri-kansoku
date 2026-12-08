@@ -500,6 +500,7 @@ span.card-photo.ph{height:268px;font-size:12px;vertical-align:top}
 .chg.up{background:#fee2e2;color:#b91c1c}
 .chg.down{background:#dbeafe;color:#1d4ed8}
 .chg.flat{background:#f5f5f4;color:#78716c}
+.ptag{display:inline-block;background:#ede9fe;color:#5b21b6;border-radius:6px;padding:1px 6px;font-size:11px;font-weight:700;white-space:nowrap}
 .badge{display:inline-block;border-radius:6px;padding:1px 8px;font-size:12px;font-weight:700;background:#e7e5e4;color:#44403c}
 .badge.buy{background:#dcfce7;color:#166534}
 .badge.fair{background:#fef9c3;color:#854d0e}
@@ -728,8 +729,14 @@ function judgeBadge(j, extra = "") {
   return j.key === "none" ? ""
     : `<span class="badge ${j.key}"${extra}>${esc(j.label)}</span>`;
 }
-function cardHtml(c, rank = null, thumbCls = "thumb") {
+function cardHtml(c, rank = null, thumbCls = "thumb", trend = null) {
   const bh = baseHist(c);
+  // トレンド欄から呼ばれた場合のバッジ: 選定に使った期間（前日比 or
+  // 週間比）の変動率を表示し、週間比のカードには「週間」タグを付ける。
+  // 通常表示は従来どおり前日比（chg1）。
+  const trendBadge = trend
+    ? chgBadge(trend.pct) + (trend.weekly ? ` <span class="ptag">週間</span>` : "")
+    : chgBadge(c.chg1);
   const src = baseSrc(c);
   return `<div class="card">
 <div class="card-top">${thumbHtml(c, thumbCls)}<div class="card-main">
@@ -737,7 +744,7 @@ function cardHtml(c, rank = null, thumbCls = "thumb") {
 <div class="code">${esc(c.card_code)}${c.variant ? "（" + esc(c.variant) + "）" : ""}</div>
 ${chipsHtml(c)}
 </div></div>
-<div class="price-row"><span>${esc(SRC_LABEL[src])}</span><span><b>${yen(latest(bh)?.price)}</b> ${chgBadge(c.chg1)}</span></div>
+<div class="price-row"><span>${esc(SRC_LABEL[src])}</span><span><b>${yen(latest(bh)?.price)}</b> ${trendBadge}</span></div>
 ${c.furima ? `<div class="price-row"><span>フリマ相場</span><span><b>${yen(c.furima.price)}</b> ${chgBadge(changePct(c.hist.furima, 1))}</span></div>
 <div class="price-row"><span>出品数</span><b>${c.fstat ? c.fstat.count + "件" : "—"}</b></div>` : ""}
 <div class="price-row"><span>買取（フルアヘッド）</span><b>${c.buyFa ? yen(c.buyFa.price) : "—"}</b></div>
@@ -853,10 +860,39 @@ const movers = pubs.filter((c) => c.hasImage && c.chg1 != null && Math.abs(c.chg
 // 該当が8件未満（0件の日は特に）の日に反対向きのカードが混入する
 // （2026-12-08 ラブカで社長発見：下落トレンド1位に +20.0% の上昇カード）。
 // バッジ（chg1 の符号）と欄の向きが常に一致するよう、選定時点で分離する。
-const risers = movers.filter((c) => c.chg1 > 0.05)
-  .sort((a, b) => b.chg1 - a.chg1).slice(0, 8);
-const fallers = movers.filter((c) => c.chg1 < -0.05)
-  .sort((a, b) => a.chg1 - b.chg1).slice(0, 8);
+// 週間比での補充（2026-12-08 社長決定）: 前日比だけでは片方向が 0 件に
+// なる日があり欄が空くため、前日比で 8 件に足りない分は週間比（chg7）
+// から同符号のカードを変動幅順に補充する。chg7 は changePct(hist, 7) で
+// 「7日前以前で最も新しい記録価格」と最新価格の比較（履歴が7日に満た
+// ないカードは null で対象外）。前日比で載ったカードは重複させない。
+// 補充カードはバッジ％を週間比に合わせ、「週間」タグで区別する
+// （cardHtml の trend 引数）。選定結果は {c, pct, weekly} の配列。
+const TREND_MAX = 8;
+function trendPicks(sign) {
+  const inSign = (v) => v != null && (sign > 0 ? v > 0.05 : v < -0.05);
+  const picks = movers.filter((c) => inSign(c.chg1))
+    .sort((a, b) => Math.abs(b.chg1) - Math.abs(a.chg1))
+    .slice(0, TREND_MAX)
+    .map((c) => ({ c, pct: c.chg1, weekly: false }));
+  if (picks.length < TREND_MAX) {
+    const used = new Set(picks.map((p) => p.c.code));
+    const fill = pubs.filter((c) =>
+      c.hasImage && !used.has(c.code) && inSign(c.chg7))
+      .sort((a, b) => Math.abs(b.chg7) - Math.abs(a.chg7));
+    for (const c of fill) {
+      if (picks.length >= TREND_MAX) break;
+      picks.push({ c, pct: c.chg7, weekly: true });
+    }
+  }
+  return picks;
+}
+const risers = trendPicks(1);
+const fallers = trendPicks(-1);
+// 空欄パネルの出し分け: 前日比・週間比のどちらかで変動が記録されて
+// いれば「ありませんでした」、どちらの変動も無い観測初期だけ案内文。
+const anyTrendMove = pubs.some((c) => c.hasImage &&
+  ((c.chg1 != null && Math.abs(c.chg1) > 0.05) ||
+   (c.chg7 != null && Math.abs(c.chg7) > 0.05)));
 const newest = [...pubs].filter((c) => c.hasImage).sort((a, b) =>
   b.first_seen.localeCompare(a.first_seen) ||
   (b.basePrice ?? 0) - (a.basePrice ?? 0)).slice(0, 8);
@@ -922,15 +958,15 @@ page("index.html", "/", "",
 <div class="cards">${byBaseDesc.filter((c) => c.hasImage).slice(0, 12).map((c, i) => cardHtml(c, i + 1, "thumb-l")).join("")}</div>
 <p><a href="/ranking/">高額ランキングをもっと見る →</a>　<a href="/all-card/">カード一覧で探す →</a></p>
 
-<h2>高騰トレンド（前日比）</h2>
+<h2>高騰トレンド（${risers.some((p) => p.weekly) ? "前日比＋週間" : "前日比"}）</h2>
 ${risers.length
-    ? `<div class="cards">${risers.map((c, i) => cardHtml(c, i + 1)).join("")}</div>`
-    : `<div class="panel muted">${movers.length ? "前日比で価格が上昇したカードはありませんでした。" : `観測${recordDays}日目のため、変動ランキングは価格の変化が記録され次第表示します（高騰・下落は履歴2日目以降に有効化）。`}</div>`}
+    ? `<div class="cards">${risers.map((p, i) => cardHtml(p.c, i + 1, "thumb", p)).join("")}</div>`
+    : `<div class="panel muted">${anyTrendMove ? "前日比で価格が上昇したカードはありませんでした。" : `観測${recordDays}日目のため、変動ランキングは価格の変化が記録され次第表示します（高騰・下落は履歴2日目以降に有効化）。`}</div>`}
 
-<h2>下落トレンド（前日比）</h2>
+<h2>下落トレンド（${fallers.some((p) => p.weekly) ? "前日比＋週間" : "前日比"}）</h2>
 ${fallers.length
-    ? `<div class="cards">${fallers.map((c, i) => cardHtml(c, i + 1)).join("")}</div>`
-    : `<div class="panel muted">${movers.length ? "前日比で価格が下落したカードはありませんでした。" : `観測${recordDays}日目のため、変動ランキングは価格の変化が記録され次第表示します。`}</div>`}
+    ? `<div class="cards">${fallers.map((p, i) => cardHtml(p.c, i + 1, "thumb", p)).join("")}</div>`
+    : `<div class="panel muted">${anyTrendMove ? "前日比で価格が下落したカードはありませんでした。" : `観測${recordDays}日目のため、変動ランキングは価格の変化が記録され次第表示します。`}</div>`}
 
 <h2>新着収録カード<a class="more-link" href="/all-card/">もっと見る</a></h2>
 <div class="hscroll hscroll-cards">${newest.map((c) => cardHtml(c)).join("")}</div>
