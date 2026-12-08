@@ -4,7 +4,7 @@
 // 2026-12-07 のマイリスト不具合（描画実行順バグ＋登録済みボタンの文字不可視）の再発検出用。
 // 検証内容:
 //  1) カードページ: app.js がボタンを配線し、クリックで localStorage に保存され、
-//     ボタン表示が「★ マイリスト登録済み」+ mylist-on になること（トグルで解除も）
+//     ボタン表示が「★ ポートフォリオ登録済み」+ mylist-on になること（トグルで解除も）
 //  2) style.css: .btn.mylist-on の状態で文字色と背景色が同色でないこと（不可視バグ検出）
 //  3) マイリストページ: 生成HTML内のスクリプトを文書順に実行し、登録済みカードが
 //     一覧に描画されること、「外す」で消えること
@@ -84,18 +84,18 @@ ok(!!codeM, `カードページ ${cardDir} に data-mylist ボタンがある`);
 const code = codeM[1];
 {
   const storage = makeStorage();
-  const btn = makeButton({ "data-mylist": code, class: "btn ghost" }, "☆ マイリストに追加");
+  const btn = makeButton({ "data-mylist": code, class: "btn ghost" }, "☆ ポートフォリオに追加");
   const ctx = { console, localStorage: storage, document: { querySelectorAll: (s) => (s === "[data-mylist]" ? [btn] : []), getElementById: () => null, addEventListener: () => {}, readyState: "complete" } };
   ctx.window = ctx; vm.createContext(ctx);
   vm.runInContext(appJs, ctx, { filename: "app.js" });
-  ok(btn.textContent === "☆ マイリストに追加", "初期表示は「☆ マイリストに追加」");
+  ok(btn.textContent === "☆ ポートフォリオに追加", "初期表示は「☆ ポートフォリオに追加」");
   btn.click();
   const saved = JSON.parse(storage.getItem(storageKey) || "[]");
   ok(saved.includes(code), `クリックで localStorage[${storageKey}] に ${code} が保存される`);
-  ok(btn.textContent === "★ マイリスト登録済み" && btn.classList.contains("mylist-on"), "登録後は「★ マイリスト登録済み」+ mylist-on になる");
+  ok(btn.textContent === "★ ポートフォリオ登録済み" && btn.classList.contains("mylist-on"), "登録後は「★ ポートフォリオ登録済み」+ mylist-on になる");
   btn.click();
   const after = JSON.parse(storage.getItem(storageKey) || "[]");
-  ok(!after.includes(code) && btn.textContent === "☆ マイリストに追加", "再クリックで解除され表示も戻る");
+  ok(!after.includes(code) && btn.textContent === "☆ ポートフォリオに追加", "再クリックで解除され表示も戻る");
 }
 
 // ---------- 2) CSS 不可視チェック ----------
