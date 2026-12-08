@@ -457,6 +457,9 @@ nav.main{display:flex;gap:4px;flex-wrap:wrap}
 nav.main a{color:#44403c;font-size:14px;font-weight:600;padding:6px 12px;border-radius:999px}
 nav.main a:hover{background:#f5f3ff;text-decoration:none}
 nav.main a.active{background:#8b5cf6;color:#fff}
+nav.main .nav-sep{flex-basis:100%;border-top:1px solid #ede9fe;margin:6px 0 2px}
+nav.main .nav-subhead{flex-basis:100%;font-size:11px;font-weight:700;color:#a8a29e;letter-spacing:.1em;padding:2px 12px 0}
+nav.main a.nav-text{border-radius:10px}
 main{max-width:1080px;margin:0 auto;padding:20px 16px 48px}
 h1{font-size:24px;margin:6px 0 12px;line-height:1.4}
 h2{font-size:18px;margin:30px 0 12px;display:flex;align-items:center;gap:8px}
@@ -583,16 +586,26 @@ function navHtml(active) {
   ];
   // ユーティリティ/法務系はメニュー（サイドバー相当）に集約し、
   // トップページ本体には出さない（2026-12-06 社長指示）。
-  const utilItems = [
+  // 2026-12-08 追加（社長指示）：姉妹サイトと案内もメニューへ集約する。
+  // 既存メニュー項目の配置は変えず、追加分はポケカ相場方式のグループ
+  // （区切り線＋小見出し＋テキスト行）で足す。姉妹サイトは今後増えて
+  // いく前提で、1サイト1リンクの行を足すだけの形にする。
+  const sisterGroup = `<div class="nav-sep"></div><div class="nav-subhead">姉妹サイト</div>`
+    + SISTER_SITES.filter((s) => s.key !== "aipri")
+        .map((s) => `<a class="nav-text" href="${s.url}">${s.name}</a>`).join("");
+  const infoItems = [
+    ["/about/", "このサイトについて"],
+    ["/chart-index/about/", "指数の説明"],
+    ["/pr/", "PR表記"],
     ["/privacy/", "プライバシーポリシー"],
     ["/contact/", "お問い合わせ"],
-    ["/pr/", "PR表記"],
   ];
+  const infoGroup = `<div class="nav-sep"></div>`
+    + infoItems.map(([href, label]) =>
+        `<a class="nav-text" href="${href}">${label}</a>`).join("");
   const main = items.map(([k, href, label]) =>
     `<a href="${href}"${k === active ? ' class="active"' : ""}>${label}</a>`
-  ).join("") + utilItems.map(([href, label]) =>
-    `<a href="${href}">${label}</a>`
-  ).join("");
+  ).join("") + sisterGroup + infoGroup;
   const icons = { home: "⌂", all: "▦", index: "↗", mylist: "★" };
   const bottom = items.map(([k, href, label]) =>
     `<a href="${href}"${k === active ? ' class="active"' : ""}><span class="ico">${icons[k]}</span>${label}</a>`
@@ -623,15 +636,10 @@ function layout({ title, desc, path: p, body, active = "",
                   extraHead = "", topPage = false }) {
   const fullTitle = title ? `${title} | ${SITE}` : SITE;
   const nav = navHtml(active);
-  // トップページではフッターのユーティリティ系リンク（プライバシー/
-  // お問い合わせ）と連絡先メールを出さない。メニューから辿れる
-  // （2026-12-06 社長指示：トップに出すと見づらい）。
-  const footerNav = topPage
-    ? `<nav><a href="/about/">このサイトについて</a><a href="/chart-index/about/">指数の説明</a></nav>`
-    : `<nav><a href="/about/">このサイトについて</a><a href="/chart-index/about/">指数の説明</a><a href="/privacy/">プライバシーポリシー</a><a href="/contact/">お問い合わせ</a></nav>`;
-  const footerMail = topPage
-    ? ""
-    : `<p>お問い合わせ：<a href="mailto:a84@muse.ai">a84@muse.ai</a></p>\n`;
+  // フッターには案内リンク・出典/免責文を置かない（2026-12-08 社長指示）。
+  // 案内リンクはメニュー（navHtml）へ移設し、出典・免責の文章は
+  // /about/ ページに集約した。フッター要素自体は下部ナビとの
+  // クリアランス（padding）のため残す。
   return `<!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -661,10 +669,7 @@ ${extraHead}${ADSENSE_CODE ? ADSENSE_CODE + "\n" : ""}</head>
 ${ADSENSE_SLOT_HTML ? `<div class="ad-slot">${ADSENSE_SLOT_HTML}</div>\n` : ""}${body}
 </main>
 <footer><div class="inner">
-${footerNav}
-<p>価格データ出典：フリマ相場は<a href="https://paypayfleamarket.yahoo.co.jp/" rel="nofollow">Yahoo!フリマ</a>の出品中価格（平均・中央値・出品数）、買取価格は<a href="https://fullahead-buy.com/" rel="nofollow">フルアヘッド</a>と<a href="https://buy-gh.tokyo/" rel="nofollow">ゴールデンホビー</a>の買取表の公開価格を記録したものです。価格は記録時点のもので、現在の価格・在庫を保証しません。</p>
-<p>${SITE}は個人運営の非公式サイトです。『ひみつのアイプリ』の権利者とは関係ありません。カード画像は出典元（フルアヘッド／ゴールデンホビー）の掲載画像を参照表示しています。</p>
-${footerMail}</div></footer>
+</div></footer>
 <nav class="bottom-nav">${nav.bottom}</nav>
 <script src="/assets/app.js?v=${APP_V}"></script>
 </body>
@@ -901,8 +906,9 @@ const indexChg = indexNow && indexPrev?.value
   ? (indexNow.value - indexPrev.value) / indexPrev.value * 100 : null;
 
 // ---------- 姉妹サイト相互リンク（2026-12-08 社長指示で新設） ----------
-// 置くのはトップとハブページだけ（全カードページのフッターには置かない）。
-// 姉妹観測所3サイト＋本家ブログ「黒うさぎの秘密のアトリエ」＋「ポイ活ラボ」。AIブログは対象外。
+// リンクはメニュー（navHtml）にのみ置く（2026-12-08 社長指示で本文の
+// カード枠は廃止。姉妹サイトが今後増えていくため）。
+// 姉妹観測所＋本家ブログ「黒うさぎの秘密のアトリエ」＋「ポイ活ラボ」。AIブログは対象外。
 const SISTER_SITES = [
   { key: "rabuka", name: "ラブカ買取＆販売価格観測所", url: "https://rabuka.kurousagi-investor.com/", desc: "ラブライブ！カードゲーム（ラブカ）の販売価格・買取目安を毎日記録" },
   { key: "horoka", name: "ホロカ買取＆販売価格観測所", url: "https://horoka.kurousagi-investor.com/", desc: "ホロライブ オフィシャルカードゲーム（ホロカ）の販売価格・買取目安を毎日記録" },
@@ -912,10 +918,7 @@ const SISTER_SITES = [
   { key: "honke", name: "黒うさぎの秘密のアトリエ", url: "https://kurousagi-investor.com/", desc: "運営者の本家ブログ。資産運用とセミリタイアの記録" },
   { key: "poikatsu", name: "ポイ活ラボ", url: "https://poikatsu-lab.blog/", desc: "ポイ活のお得な紹介プログラムを横断比較するサイト" },
 ];
-const sisterHtml = (selfKey) => `
-<h2>姉妹サイト</h2>
-<div class="cards">${SISTER_SITES.filter((s) => s.key !== selfKey).map((s) =>
-  `<div class="card"><div class="name"><a href="${s.url}">${s.name}</a></div><div class="muted">${s.desc}</div></div>`).join("")}</div>`;
+
 
 // ---------- クライアント用データ ----------
 const clientData = {
@@ -980,7 +983,7 @@ ${fallers.length
 <p>${rarityList.map(([r, ms]) =>
   `<a class="chip rarity" href="/rarity/${raritySlug(r)}/">${esc(r)}（${ms.length}）</a>`).join(" ")}</p>
 ${(RAKUTEN_GOODS.items || []).length ? `<h2>アイプリ関連商品</h2>
-<div class="hscroll hscroll-goods">${(RAKUTEN_GOODS.items || []).map((g) => goodsHtml(g)).join("")}</div>` : ""}${sisterHtml("aipri")}`,
+<div class="hscroll hscroll-goods">${(RAKUTEN_GOODS.items || []).map((g) => goodsHtml(g)).join("")}</div>` : ""}`,
   { active: "home", topPage: true });
 
 // ---------- カード一覧 ----------
@@ -1291,13 +1294,13 @@ page("series/index.html", "/series/", "シリーズ一覧",
 `<h1>シリーズ一覧</h1>
 <p class="muted">収録カードをシリーズごとに見る。</p>
 <div class="cards">${seriesList.map((p) =>
-  `<div class="card"><div class="name"><a href="/series/${p.key}/">${esc(p.name)}</a></div><div class="muted">${p.members.length}種収録</div></div>`).join("")}</div>${sisterHtml("aipri")}`);
+  `<div class="card"><div class="name"><a href="/series/${p.key}/">${esc(p.name)}</a></div><div class="muted">${p.members.length}種収録</div></div>`).join("")}</div>`);
 page("rarity/index.html", "/rarity/", "レアリティ一覧",
 `アイプリカードのレアリティ一覧。全${rarityList.length}種、各レアリティの収録カードの買取価格を観測中。`,
 `<h1>レアリティ一覧</h1>
 <p class="muted">収録カードをレアリティごとに見る。</p>
 <p>${rarityList.map(([r, ms]) =>
-  `<a class="chip rarity" href="/rarity/${raritySlug(r)}/">${esc(r)}（${ms.length}）</a>`).join(" ")}</p>${sisterHtml("aipri")}`);
+  `<a class="chip rarity" href="/rarity/${raritySlug(r)}/">${esc(r)}（${ms.length}）</a>`).join(" ")}</p>`);
 
 // ---------- シリーズ別・レアリティ別 ----------
 for (const p of seriesList) {
