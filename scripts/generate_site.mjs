@@ -859,6 +859,22 @@ const furimaCovered = pubs.filter((c) => c.furima).length;
 const indexChg = indexNow && indexPrev?.value
   ? (indexNow.value - indexPrev.value) / indexPrev.value * 100 : null;
 
+// ---------- 姉妹サイト相互リンク（2026-12-08 社長指示で新設） ----------
+// 置くのはトップとハブページだけ（全カードページのフッターには置かない）。
+// 姉妹観測所3サイト＋本家ブログ「黒うさぎの秘密のアトリエ」＋「ポイ活ラボ」。AIブログは対象外。
+const SISTER_SITES = [
+  { key: "rabuka", name: "ラブカ買取＆販売価格観測所", url: "https://rabuka.kurousagi-investor.com/", desc: "ラブライブ！カードゲーム（ラブカ）の販売価格・買取目安を毎日記録" },
+  { key: "horoka", name: "ホロカ買取＆販売価格観測所", url: "https://horoka.kurousagi-investor.com/", desc: "ホロライブ オフィシャルカードゲーム（ホロカ）の販売価格・買取目安を毎日記録" },
+  { key: "aikatsu", name: "アイカツカード買取＆相場観測所", url: "https://aikatsu.kurousagi-investor.com/", desc: "アイカツカードのフリマ相場・買取価格を毎日記録" },
+  { key: "aipri", name: "アイプリカード買取＆相場観測所", url: "https://aipri.kurousagi-investor.com/", desc: "アイプリカードの買取価格・フリマ相場を毎日記録" },
+  { key: "honke", name: "黒うさぎの秘密のアトリエ", url: "https://kurousagi-investor.com/", desc: "運営者の本家ブログ。資産運用とセミリタイアの記録" },
+  { key: "poikatsu", name: "ポイ活ラボ", url: "https://poikatsu-lab.blog/", desc: "ポイ活のお得な紹介プログラムを横断比較するサイト" },
+];
+const sisterHtml = (selfKey) => `
+<h2>姉妹サイト</h2>
+<div class="cards">${SISTER_SITES.filter((s) => s.key !== selfKey).map((s) =>
+  `<div class="card"><div class="name"><a href="${s.url}">${s.name}</a></div><div class="muted">${s.desc}</div></div>`).join("")}</div>`;
+
 // ---------- クライアント用データ ----------
 const clientData = {
   generated: today,
@@ -921,7 +937,7 @@ ${fallers.length
 <p>${rarityList.map(([r, ms]) =>
   `<a class="chip rarity" href="/rarity/${raritySlug(r)}/">${esc(r)}（${ms.length}）</a>`).join(" ")}</p>
 ${(RAKUTEN_GOODS.items || []).length ? `<h2>アイプリ関連商品</h2>
-<div class="hscroll hscroll-goods">${(RAKUTEN_GOODS.items || []).map((g) => goodsHtml(g)).join("")}</div>` : ""}`,
+<div class="hscroll hscroll-goods">${(RAKUTEN_GOODS.items || []).map((g) => goodsHtml(g)).join("")}</div>` : ""}${sisterHtml("aipri")}`,
   { active: "home", topPage: true });
 
 // ---------- カード一覧 ----------
@@ -1344,13 +1360,13 @@ page("series/index.html", "/series/", "シリーズ一覧",
 `<h1>シリーズ一覧</h1>
 <p class="muted">収録カードをシリーズごとに見る。</p>
 <div class="cards">${seriesList.map((p) =>
-  `<div class="card"><div class="name"><a href="/series/${p.key}/">${esc(p.name)}</a></div><div class="muted">${p.members.length}種収録</div></div>`).join("")}</div>`);
+  `<div class="card"><div class="name"><a href="/series/${p.key}/">${esc(p.name)}</a></div><div class="muted">${p.members.length}種収録</div></div>`).join("")}</div>${sisterHtml("aipri")}`);
 page("rarity/index.html", "/rarity/", "レアリティ一覧",
 `アイプリカードのレアリティ一覧。全${rarityList.length}種、各レアリティの収録カードの買取価格を観測中。`,
 `<h1>レアリティ一覧</h1>
 <p class="muted">収録カードをレアリティごとに見る。</p>
 <p>${rarityList.map(([r, ms]) =>
-  `<a class="chip rarity" href="/rarity/${raritySlug(r)}/">${esc(r)}（${ms.length}）</a>`).join(" ")}</p>`);
+  `<a class="chip rarity" href="/rarity/${raritySlug(r)}/">${esc(r)}（${ms.length}）</a>`).join(" ")}</p>${sisterHtml("aipri")}`);
 
 // ---------- シリーズ別・レアリティ別 ----------
 for (const p of seriesList) {
