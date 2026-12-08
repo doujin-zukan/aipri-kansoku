@@ -720,6 +720,14 @@ function chipsHtml(c) {
     (c.parallel ? `<span class="chip">パラレル</span>` : "") +
     (c.variant ? `<span class="chip">${esc(c.variant)}</span>` : "");
 }
+// 判定バッジの描画。key="none"（価格未取得）は描画しない（2026-12-08
+// 社長指示：在庫が無いだけなのに当サイトのエラーのように見えるため）。
+// 判定そのもの（judge() の key/label の計算）は従来どおりで、変えるのは
+// 描画だけ。
+function judgeBadge(j, extra = "") {
+  return j.key === "none" ? ""
+    : `<span class="badge ${j.key}"${extra}>${esc(j.label)}</span>`;
+}
 function cardHtml(c, rank = null, thumbCls = "thumb") {
   const bh = baseHist(c);
   const src = baseSrc(c);
@@ -735,7 +743,7 @@ ${c.furima ? `<div class="price-row"><span>フリマ相場</span><span><b>${yen(
 <div class="price-row"><span>買取（フルアヘッド）</span><b>${c.buyFa ? yen(c.buyFa.price) : "—"}</b></div>
 <div class="price-row"><span>買取（ゴールデンホビー）</span><b>${c.buyGh ? yen(c.buyGh.price) : "—"}</b></div>
 ${sparkline(bh)}
-<div style="margin-top:8px"><span class="badge ${c.judge.key}">${esc(c.judge.label)}</span></div>
+${c.judge.key === "none" ? "" : `<div style="margin-top:8px">${judgeBadge(c.judge)}</div>`}
 </div>`;
 }
 // 価格チャート（軸ラベル付き）。series: [{label,color,hist}]
@@ -863,7 +871,8 @@ const clientData = {
     baseLabel: SRC_LABEL[baseSrc(c)],
     buyFa: c.buyFa?.price ?? null, buyGh: c.buyGh?.price ?? null,
     chg1: c.chg1, chg7: c.chg7, chg30: c.chg30,
-    judgeKey: c.judge.key, judgeLabel: c.judge.label,
+    // key="none"（価格未取得）のラベルはクライアントへも渡さない
+    judgeKey: c.judge.key, judgeLabel: c.judge.key === "none" ? "" : c.judge.label,
     url: `/card/${slug(c.code)}/`,
     hist: baseHist(c).map((h) => [h.date, h.price]),
   })),
@@ -977,7 +986,7 @@ page("all-card/index.html", "/all-card/", "カード一覧",
       '<div class="price-row"><span>買取（フルアヘッド）</span><b>'+yen(c.buyFa)+'</b></div>' +
       '<div class="price-row"><span>買取（ゴールデンホビー）</span><b>'+yen(c.buyGh)+'</b></div>' +
       spark(c.hist) +
-      '<div style="margin-top:8px"><span class="badge '+c.judgeKey+'">'+c.judgeLabel+'</span></div></div>';
+      (c.judgeKey==='none' ? '' : '<div style="margin-top:8px"><span class="badge '+c.judgeKey+'">'+c.judgeLabel+'</span></div>')+'</div>';
     }).join('');
     more.style.display = current.length > shown ? '' : 'none';
   }
@@ -1181,7 +1190,7 @@ var c = byCode[code];
 function chg(p){ return p==null?'—':(p>0?'+':'')+p.toFixed(1)+'%';}
 return '<tr><td>'+(c.img? '<img class="thumb-s" width="32" height="45" style="width:32px;height:45px;object-fit:cover" src="'+c.img+'" alt="" loading="lazy">': '')+'<a href="'+c.url+'">'+c.name+'</a><div class="code small muted">'+c.cardCode+'</div></td>' +
 '<td>'+yen(c.buyFa)+'</td><td>'+yen(c.buyGh)+'</td><td>'+chg(c.chg1)+'</td><td>'+chg(c.chg7)+'</td>' +
-'<td><span class="badge '+c.judgeKey+'">'+c.judgeLabel+'</span></td></tr>';
+'<td>'+(c.judgeKey==='none'?'':'<span class="badge '+c.judgeKey+'">'+c.judgeLabel+'</span>')+'</td></tr>';
 }).join('') + '</table>';
 }
 var init = new URLSearchParams(location.search).get('c');
@@ -1231,7 +1240,7 @@ return '<div class="card"><div class="card-top">' + thumb(c) + '<div class="card
 '<div class="price-row"><span>'+c.baseLabel+'</span><span><b>'+yen(c.base)+'</b> '+chg(c.chg1)+'</span></div>' +
 '<div class="price-row"><span>買取（フルアヘッド）</span><b>'+yen(c.buyFa)+'</b></div>' +
 '<div class="price-row"><span>買取（ゴールデンホビー）</span><b>'+yen(c.buyGh)+'</b></div>' +
-'<div style="margin-top:8px"><span class="badge '+c.judgeKey+'">'+c.judgeLabel+'</span> ' +
+'<div style="margin-top:8px">'+(c.judgeKey==='none'?'':'<span class="badge '+c.judgeKey+'">'+c.judgeLabel+'</span> ') +
 '<button class="btn ghost" type="button" data-remove="'+code+'" style="padding:4px 12px;font-size:12px">外す</button></div></div>';
 }).join('');
 results.querySelectorAll('[data-remove]').forEach(function(btn){
@@ -1267,12 +1276,12 @@ ${c.hasFurima ? `<div class="card"><div class="muted">フリマ相場（Yahoo!�
 <div class="muted small">${c.fstat ? `平均 ${yen(c.fstat.mean)}／出品 ${c.fstat.count}件／${c.fstat.date}記録` : "出品なし"} ${chgBadge(changePct(c.hist.furima, 1), "前日比 ")}</div></div>` : ""}
 <div class="card"><div class="muted">買取価格（フルアヘッド）</div>
 <div class="big-price">${c.buyFa ? yen(c.buyFa.price) : "—"}</div>
-<div class="muted small">${c.buyFa ? `${c.buyFa.date}記録` : "価格表示なし"} ${chgBadge(changePct(c.hist.fullahead_buy, 1), "前日比 ")}</div></div>
+<div class="muted small">${c.buyFa ? `${c.buyFa.date}記録` : ""} ${chgBadge(changePct(c.hist.fullahead_buy, 1), "前日比 ")}</div></div>
 <div class="card"><div class="muted">買取価格（ゴールデンホビー）</div>
 <div class="big-price">${c.buyGh ? yen(c.buyGh.price) : "—"}</div>
-<div class="muted small">${c.buyGh ? `${c.buyGh.date}記録` : "価格表示なし"} ${chgBadge(changePct(c.hist.golden, 1), "前日比 ")}</div></div>
+<div class="muted small">${c.buyGh ? `${c.buyGh.date}記録` : ""} ${chgBadge(changePct(c.hist.golden, 1), "前日比 ")}</div></div>
 <div class="card"><div class="muted">買い時判定（${esc(SRC_LABEL[j.src])}ベース）</div>
-<div style="margin:8px 0"><span class="badge ${j.key}" style="font-size:16px;padding:3px 14px">${esc(j.label)}</span></div>
+${j.key === "none" ? "" : `<div style="margin:8px 0">${judgeBadge(j, ' style="font-size:16px;padding:3px 14px"')}</div>`}
 <div class="muted small">${esc(j.reason || "")}</div></div>
 <div class="card"><div class="muted">統計（${esc(SRC_LABEL[j.src])}）</div>
 <div class="price-row"><span>最安</span><b>${prices.length ? yen(Math.min(...prices)) : "—"}</b></div>
@@ -1315,17 +1324,17 @@ page("ranking/index.html", "/ranking/", "高額ランキング",
 <h2>基準価格（買取価格）</h2>
 <table><tr><th>順位</th><th>カード</th><th>レアリティ</th><th>基準価格</th><th>前日比</th><th>判定</th></tr>
 ${byBaseDesc.slice(0, 100).map((c, i) =>
-`<tr><td><span class="rank-badge${i < 3 ? " r" + (i + 1) : ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.card_code)}</div></td><td>${esc(c.rarity || "—")}</td><td><b>${yen(c.basePrice)}</b></td><td>${chgBadge(c.chg1) || "—"}</td><td><span class="badge ${c.judge.key}">${esc(c.judge.label)}</span></td></tr>`).join("")}
+`<tr><td><span class="rank-badge${i < 3 ? " r" + (i + 1) : ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.card_code)}</div></td><td>${esc(c.rarity || "—")}</td><td><b>${yen(c.basePrice)}</b></td><td>${chgBadge(c.chg1) || "—"}</td><td>${judgeBadge(c.judge)}</td></tr>`).join("")}
 </table>
 <h2>買取価格（フルアヘッド）</h2>
 <table><tr><th>順位</th><th>カード</th><th>レアリティ</th><th>買取価格</th><th>判定</th></tr>
 ${byBuyFaDesc.filter((c) => c.buyFa).slice(0, 100).map((c, i) =>
-`<tr><td><span class="rank-badge${i < 3 ? " r" + (i + 1) : ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.card_code)}</div></td><td>${esc(c.rarity || "—")}</td><td><b>${yen(c.buyFa.price)}</b></td><td><span class="badge ${c.judge.key}">${esc(c.judge.label)}</span></td></tr>`).join("")}
+`<tr><td><span class="rank-badge${i < 3 ? " r" + (i + 1) : ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.card_code)}</div></td><td>${esc(c.rarity || "—")}</td><td><b>${yen(c.buyFa.price)}</b></td><td>${judgeBadge(c.judge)}</td></tr>`).join("")}
 </table>
 <h2>買取価格（ゴールデンホビー）</h2>
 <table><tr><th>順位</th><th>カード</th><th>レアリティ</th><th>買取価格</th><th>判定</th></tr>
 ${byBuyGhDesc.filter((c) => c.buyGh).slice(0, 100).map((c, i) =>
-`<tr><td><span class="rank-badge${i < 3 ? " r" + (i + 1) : ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.card_code)}</div></td><td>${esc(c.rarity || "—")}</td><td><b>${yen(c.buyGh.price)}</b></td><td><span class="badge ${c.judge.key}">${esc(c.judge.label)}</span></td></tr>`).join("")}
+`<tr><td><span class="rank-badge${i < 3 ? " r" + (i + 1) : ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.card_code)}</div></td><td>${esc(c.rarity || "—")}</td><td><b>${yen(c.buyGh.price)}</b></td><td>${judgeBadge(c.judge)}</td></tr>`).join("")}
 </table>`);
 
 // ---------- シリーズ・レアリティの一覧ハブ ----------
