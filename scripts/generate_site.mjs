@@ -247,7 +247,16 @@ for (const c of pubs) c.isPublic = true;
 //     → センチネル価格と「販売 < 買取」の異常を検出して警告する。
 // 警告はビルドログと GitHub Actions の実行サマリーに残し、再発を
 // 社長の目視でなく当日中に気づけるようにする。
+// プレースホルダ画像（PRICE BASE の coming-soon.jpg 等）は「画像
+// あり」と扱わない（PDCA 2026-12-09、アイカツ観測所からの横展開）。
+// プレースホルダURLは HTTP 200 で返るため、URL の有無だけでは
+// 誤判定する。主対応は実画像の用意であり、ここの除外は最後の
+// 安全弁としてのみ働く。
+const PLACEHOLDER_IMG_RE = /coming[-_]?soon|no[-_]?image|placeholder/i;
 for (const c of pubs) {
+  if (c.image_url && PLACEHOLDER_IMG_RE.test(c.image_url)) {
+    c.image_url = null;
+  }
   c.hasImage = !!(c.image_url && String(c.image_url).trim());
 }
 const imagelessPubs = pubs.filter((c) => !c.hasImage);
