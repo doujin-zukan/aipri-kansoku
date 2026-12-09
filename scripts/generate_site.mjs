@@ -147,6 +147,24 @@ function changePct(hist, days) {
   if (hist[0].date > addDays(today, -days)) return null; // 観測期間不足
   return (cur - past) / past * 100;
 }
+
+// トレンド補充専用の変動率（2026-12-10 PDCA）: changePct は観測期間が
+// days に満たないと常に null を返すため、週間補充（chg7）は観測開始から
+// 7日間一度も効かず、その間は価格変化の記録があってもトレンド欄が
+// 「記録され次第表示」のプレースホルダに戻り続けた（社長指摘）。
+// 期間不足のときだけ、最初の記録価格（観測開始時点）を基準にした
+// 変動率で補う。通常の chg7（カードページの7日変動バッジ等）は
+// 従来どおり changePct のまま変えない。
+function changePctFill(hist, days) {
+  if (!hist.length) return null;
+  if (hist[0].date <= addDays(today, -days)) return changePct(hist, days);
+  const cur = latest(hist).price;
+  if (cur == null) return null; // 現在価格なし（売り切れ等）
+  const first = hist.find((h) => h.price != null);
+  if (!first || !first.price) return null;
+  if (first.date >= latest(hist).date) return null; // 比較できる2時点が無い
+  return (cur - first.price) / first.price * 100;
+}
 function weightedAvg(hist) {
   if (!hist.length) return null;
   let sum = 0, days = 0;
@@ -217,6 +235,7 @@ for (const c of byCode.values()) {
   const bh = baseHist(c);
   c.chg1 = changePct(bh, 1);
   c.chg7 = changePct(bh, 7);
+  c.chg7f = changePctFill(bh, 7); // トレンド補充専用（期間不足時は開始時点比）
   c.chg30 = changePct(bh, 30);
   c.basePrice = c.buyFa?.price ?? c.buyGh?.price ?? 0;
   // 公開判定用の価格（2026-12-07 PDCA、他観測所の403事故の横展開）:
@@ -477,9 +496,9 @@ main{max-width:1080px;margin:0 auto;padding:20px 16px 48px}
 h1{font-size:24px;margin:6px 0 12px;line-height:1.4}
 h2{font-size:18px;margin:30px 0 12px;display:flex;align-items:center;gap:8px}
 h2::before{content:"";width:5px;height:20px;background:#8b5cf6;border-radius:3px}
-.hero{background:linear-gradient(135deg,#f5f3ff,#faf5ff);border:1px solid #ddd6fe;border-radius:16px;padding:26px 24px;margin-bottom:8px}
-.hero h1{font-size:28px;margin:0 0 8px}
-.hero p{margin:0;color:#57534e;max-width:720px}
+.hero-panel{background:linear-gradient(135deg,#f5f3ff,#faf5ff);border:1px solid #ddd6fe;border-radius:16px;padding:26px 24px;margin-bottom:8px}
+.hero-panel h1{font-size:28px;margin:0 0 8px}
+.hero-panel p{margin:0;color:#57534e;max-width:720px}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:20px}
 .stat{background:#fff;border:1px solid #ede9fe;border-radius:12px;padding:12px 16px}
 .stat .num{font-size:24px;font-weight:800;color:#7c3aed;line-height:1.2}
@@ -550,7 +569,7 @@ footer nav{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px;font-size:13p
 .legend .sw{display:inline-block;width:14px;height:4px;border-radius:2px;vertical-align:middle;margin-right:5px}
 @media(max-width:720px){
   .site-title{font-size:16px}
-  .hero h1{font-size:22px}
+  .hero-panel h1{font-size:22px}
   nav.main{display:none}
   .menu-btn{display:inline-block}
   nav.main.open{display:flex;flex-basis:100%;flex-direction:column;align-items:stretch;gap:2px;padding-top:8px}
@@ -911,11 +930,11 @@ function trendPicks(sign) {
   if (picks.length < TREND_MAX) {
     const used = new Set(picks.map((p) => p.c.code));
     const fill = pubs.filter((c) =>
-      c.hasImage && !used.has(c.code) && inSign(c.chg7))
-      .sort((a, b) => Math.abs(b.chg7) - Math.abs(a.chg7));
+      c.hasImage && !used.has(c.code) && inSign(c.chg7f))
+      .sort((a, b) => Math.abs(b.chg7f) - Math.abs(a.chg7f));
     for (const c of fill) {
       if (picks.length >= TREND_MAX) break;
-      picks.push({ c, pct: c.chg7, weekly: true });
+      picks.push({ c, pct: c.chg7f, weekly: true });
     }
   }
   return picks;
@@ -926,7 +945,25 @@ const fallers = trendPicks(-1);
 // いれば「ありませんでした」、どちらの変動も無い観測初期だけ案内文。
 const anyTrendMove = pubs.some((c) => c.hasImage &&
   ((c.chg1 != null && Math.abs(c.chg1) > 0.05) ||
-   (c.chg7 != null && Math.abs(c.chg7) > 0.05)));
+   (c.chg7f != null && Math.abs(c.chg7f) > 0.05)));
+// 価格変化が一度でも記録されたか（プレースホルダ文の出し分け用）。
+// 変化の記録があるのに「記録され次第表示します」と出すのは誤り
+// （2026-12-10 社長指摘）。anyTrendMove が false でも、記録自体は
+// 存在するケース（変動が相殺されて現在値が開始時点と同水準等）を
+// 拾うため、履歴そのものを見る。
+const anyRecordedChange = pubs.some((c) => {
+  const prices = baseHist(c).filter((h) => h.price != null)
+    .map((h) => h.price);
+  return prices.length > 1 &&
+    Math.min(...prices) !== Math.max(...prices);
+});
+// 再発防止ガード: 履歴が2日以上あり価格変化の記録も存在するのに、
+// トレンドが両方向とも空なら生成ロジック側の異常として警告する。
+if (recordDays >= 2 && anyRecordedChange &&
+    risers.length === 0 && fallers.length === 0) {
+  console.warn("⚠⚠⚠ [品質ガード] 価格変化の記録があるのに高騰・下落トレンドが両方とも空です（トレンド生成ロジックの異常の可能性）");
+}
+
 const newest = [...pubs].filter((c) => c.hasImage).sort((a, b) =>
   b.first_seen.localeCompare(a.first_seen) ||
   (b.basePrice ?? 0) - (a.basePrice ?? 0)).slice(0, 8);
@@ -976,7 +1013,7 @@ const DATA_V = assetVer(CARDS_DATA_JS);
 
 page("index.html", "/", "",
   `アイプリカード（ひみつのアイプリ）の買取価格・相場を毎日記録。収録${pubs.length}種、価格指数・高騰下落ランキング・買い時判定。`,
-  `<div class="hero">
+  `<div class="hero-panel">
 <h1>アイプリカードの相場を、ひと目でチェック</h1>
 <p>『ひみつのアイプリ』のカードについて、ショップの買取価格を毎日記録し、価格の推移・高騰下落トレンド・買い時をカード別に確認できます。記録は${firstDate}開始、現在${recordDays}日分です。</p>
 <div class="stats">
@@ -996,12 +1033,12 @@ page("index.html", "/", "",
 <h2>高騰トレンド（${risers.some((p) => p.weekly) ? "前日比＋週間" : "前日比"}）</h2>
 ${risers.length
     ? `<div class="cards">${risers.map((p, i) => cardHtml(p.c, i + 1, "thumb", p)).join("")}</div>`
-    : `<div class="panel muted">${anyTrendMove ? "前日比で価格が上昇したカードはありませんでした。" : `観測${recordDays}日目のため、変動ランキングは価格の変化が記録され次第表示します（高騰・下落は履歴2日目以降に有効化）。`}</div>`}
+    : `<div class="panel muted">${anyTrendMove || anyRecordedChange ? "前日比で価格が上昇したカードはありませんでした。" : `観測${recordDays}日目のため、変動ランキングは価格の変化が記録され次第表示します（高騰・下落は履歴2日目以降に有効化）。`}</div>`}
 
 <h2>下落トレンド（${fallers.some((p) => p.weekly) ? "前日比＋週間" : "前日比"}）</h2>
 ${fallers.length
     ? `<div class="cards">${fallers.map((p, i) => cardHtml(p.c, i + 1, "thumb", p)).join("")}</div>`
-    : `<div class="panel muted">${anyTrendMove ? "前日比で価格が下落したカードはありませんでした。" : `観測${recordDays}日目のため、変動ランキングは価格の変化が記録され次第表示します。`}</div>`}
+    : `<div class="panel muted">${anyTrendMove || anyRecordedChange ? "前日比で価格が下落したカードはありませんでした。" : `観測${recordDays}日目のため、変動ランキングは価格の変化が記録され次第表示します。`}</div>`}
 
 <h2>新着収録カード<a class="more-link" href="/all-card/">もっと見る</a></h2>
 <div class="hscroll hscroll-cards">${newest.map((c) => cardHtml(c)).join("")}</div>
@@ -1550,6 +1587,17 @@ console.log(`generated: ${sitemapUrls.length} pages (cards=${pubs.length}, serie
         deadLinks.set(href, (deadLinks.get(href) || 0) + 1);
       }
     }
+  }
+  // ヒーロークラスガード（2026-12-10 PDCA）: バナー専用クラス .hero
+  // （line-height:0）をテキストパネルが流用すると、中の文字行が潰れて
+  // 重なる。トップに .hero がバナー以外で現れたら警告する。
+  const indexHtml = fs.readFileSync(path.join(DIST, "index.html"), "utf8");
+  const heroUses = (indexHtml.match(/class="hero"/g) || []).length;
+  console.log(`[ヒーローガード] トップの .hero 使用: ${heroUses} 件（バナーの1件が正常）`);
+  if (heroUses !== 1) {
+    const l = `.hero の使用が ${heroUses} 件あります。テキストパネルは .hero-panel を使うこと（.hero の line-height:0 で文字が重なります）`;
+    console.log(`::warning::[ヒーローガード] ${l}`);
+    console.warn(`⚠⚠⚠ [ヒーローガード] ${l}`);
   }
   console.log(`[リンクガード] 内部リンク総点検: 対象 ${htmlFiles.length} ページ / リンク切れ ${deadLinks.size} 件`);
   if (deadLinks.size) {
