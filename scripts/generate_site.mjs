@@ -462,6 +462,9 @@ header{background:#fff;border-bottom:1px solid #ede9fe;position:sticky;top:0;z-i
 .site-title{font-size:19px;font-weight:800;color:#26221c;white-space:nowrap}
 .site-title a{color:#26221c}
 .site-title .accent{color:#8b5cf6}
+.hero{max-width:1600px;margin:0 auto;line-height:0}
+.hero img{width:100%;height:auto;display:block}
+.site-title{display:none}
 nav.main{display:flex;gap:4px;flex-wrap:wrap}
 nav.main a{color:#44403c;font-size:14px;font-weight:600;padding:6px 12px;border-radius:999px}
 nav.main a:hover{background:#f5f3ff;text-decoration:none}
@@ -687,7 +690,7 @@ function layout({ title, desc, path: p, body, active = "",
 <meta name="theme-color" content="#8b5cf6">
 ${extraHead}${ADSENSE_CODE ? ADSENSE_CODE + "\n" : ""}</head>
 <body>
-<header><div class="header-inner">
+<header><div class="hero"><a href="/"><img src="/assets/header.webp" alt="${SITE}"></a></div><div class="header-inner">
 <div class="site-title"><a href="/">アイプリカード<span class="accent">買取＆相場</span>観測所</a></div>
 <button class="menu-btn" id="menu-btn" type="button" aria-label="メニューを開く" aria-expanded="false" aria-controls="main-nav">☰</button>
 <nav class="main" id="main-nav">${nav.main}</nav>
@@ -1431,6 +1434,15 @@ page("pr/index.html", "/pr/", "PR表記",
 // アイコンは scripts/make_icon.py で生成する（仮アイコン）。
 // リポジトリには base64 形式 (assets/icon/<name>.b64) で同梱し、
 // ここで元のファイル名に戻す。
+// ヘッダーバナー（やらおん式のキャラ絵ヘッダー、2026-12-09 社長指示）を
+// dist/assets/header.webp へ配置する。
+const HEADER_B64 = path.join(BASE, "assets", "header.webp.b64");
+if (fs.existsSync(HEADER_B64)) {
+  const dst = path.join(DIST, "assets");
+  fs.mkdirSync(dst, { recursive: true });
+  fs.writeFileSync(path.join(dst, "header.webp"),
+    Buffer.from(fs.readFileSync(HEADER_B64, "utf8").replace(/\s+/g, ""), "base64"));
+}
 const ICON_SRC = path.join(BASE, "assets", "icon");
 if (fs.existsSync(ICON_SRC)) {
   for (const fn of fs.readdirSync(ICON_SRC)) {
