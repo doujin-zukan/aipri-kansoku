@@ -261,3 +261,8 @@
 - 変更: 生成器 scripts/generate_site.mjs の SISTER_SITES に「Google Pixel買取＆販売価格観測所」（https://pixel.kurousagi-investor.com/）を追加。表示位置は従来どおりサイドバー（メニュー）内の姉妹サイト欄のみで、本文には置いていない。
 - 検証（ローカル生成）: 882ページ生成、リンクガード リンク切れ0、ヒーローガード異常0。Pixelリンクは881ページ（リダイレクト専用の /search/ を除く全ページ）にあり、main本文内への混入0。広告スロット9533069498維持、position:sticky 0ページ（ヘッダー非追従維持）。検証用distは片付け済み。
 - push: 変更前にリモート現行の生成器・STATUS.mdとローカルが完全一致することを確認してから、GitHubコネクタ push-files で main へ投入（生成器＋STATUS.md）。本番反映は明朝の定期実行（daily-update）による。手動実行はしていない。
+
+## 2026-12-10 姉妹サイト一覧へモトローラ・ガンダム追加
+- 変更: 生成器 scripts/generate_site.mjs の SISTER_SITES に「モトローラ買取＆販売価格観測所」（https://motorola.kurousagi-investor.com/）と「ガンダムカード買取＆販売価格観測所」（https://gundam.kurousagi-investor.com/）を、pixelエントリの直前に追加。既存エントリの文言・順序は変更していない。表示位置は従来どおりサイドバー（メニュー）内の姉妹サイト欄のみで、本文には置いていない。
+- 検証（ローカル生成）: 882ページ生成、リンクガード リンク切れ0、ヒーローガード異常0。モトローラ／ガンダムのリンクは各881ページ（リダイレクト専用の /search/ を除く全ページ）にあり、トップページではサイドバー（nav#main-nav）内のみでmain本文内への混入0。広告スロット9533069498維持、position:sticky 0ページ（ヘッダー非追従維持）。内部リンク href="/..." を19811件機械走査しリンク切れ0。検証用distは片付け済み。
+- push: 変更前にリモート現行の生成器・STATUS.mdとローカルが完全一致することを確認してから、GitHubコネクタ push-files で main へ投入（生成器＋STATUS.md）。本番反映は明朝の定期実行（daily-update）による。手動実行はしていない。
