@@ -15,9 +15,11 @@ const SITE = "アイプリ買取＆販売価格観測所";
 const ORIGIN = "https://aipri.kurousagi-investor.com";
 const INDEXNOW_KEY = "fe8f383369642ef00d793e90f7a2d514"; // IndexNow（Bing系への即時通知）用キー。<key>.txt として公開配信する前提の値で秘密情報ではない。
 
-// AdSense差し込み口: 既定値は無効（ユニット未作成）。
+// AdSense差し込み口: 既定値のスロットはユニット「rabuka-top」（ラブカと共用）。
 // 環境変数 ADSENSE_CODE（head内）/ ADSENSE_SLOT_HTML（main冒頭）で
 // 上書き可能。"none" を指定すると無効化できる。
+const DEFAULT_ADSENSE_SLOT_HTML =
+  `<!-- rabuka-top -->\n<ins class="adsbygoogle" style="display:block" data-ad-client="ca-pub-9549524315892885" data-ad-slot="9533069498" data-ad-format="auto" data-full-width-responsive="true"></ins>\n<script>(adsbygoogle = window.adsbygoogle || []).push({});</script>`;
 function adsenseEnv(name, fallback) {
   const v = process.env[name];
   if (v === "none") return "";
@@ -30,7 +32,8 @@ const ADSENSE_CODE = adsenseEnv("ADSENSE_CODE", "") || (() => {
       .trim();
   } catch { return ""; }
 })();
-const ADSENSE_SLOT_HTML = adsenseEnv("ADSENSE_SLOT_HTML", "");
+const ADSENSE_SLOT_HTML =
+  adsenseEnv("ADSENSE_SLOT_HTML", DEFAULT_ADSENSE_SLOT_HTML);
 
 // シリーズキーは family+弾数（ap1, apr6, oa1 ...）の動的キー。
 // 並びはファミリー順→弾数の昇順。

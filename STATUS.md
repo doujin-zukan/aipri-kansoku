@@ -235,3 +235,18 @@
 - キー：`fe8f383369642ef00d793e90f7a2d514`（サイト固有。公開ファイルとして配信する前提の値で秘密情報ではない）
 - 生成器（scripts/generate_site.mjs）：定数 `INDEXNOW_KEY` を追加し、`writePage` で dist ルートへ `fe8f383369642ef00d793e90f7a2d514.txt`（中身はキーのみ）を出力するようにした。push済み（doujin-zukan/aipri-kansoku main, commit `f2817809`）。push前にリモート現行ファイルとローカル変更前ファイルの完全一致を確認済み。
 - ワークフロー（.github/workflows/daily.yml）：FTPデプロイ直後に sitemap.xml のURL（最大10,000件）を https://api.indexnow.org/indexnow へPOSTするステップ（Notify IndexNow、continue-on-error）を追加する差分を作成済み。コネクタではワークフローをpushできないため未反映。差分は ~/workspace/indexnow-workflow-diffs/aipri-kansoku.patch（親がWeb UI経由で反映予定）。反映されるまではキーファイルの配信のみで、通知は始まらない。
+
+## ヘッダー追従（sticky）廃止（2026-12-10）
+
+- 社長指示「観測所もヘッダーが追従する必要ない」を受け、全観測所共通で生成器（scripts/generate_site.mjs）の `header` CSS から `position:sticky;top:0;z-index:50` を除去し、ヘッダーはスクロールで流れる通常表示にした。色・バナー画像・レイアウト、下部固定ナビ（.bottom-nav）は変更していない。追従前提の余白・オフセット調整は元々無く（scroll-margin-top等なし）、不整合なし。
+- 検証（ローカル生成）：880ページ生成、リンクガード対象882ページ／リンク切れ0、品質ガード・ヒーローガード正常、verify_mylist.mjs ALL PASS。生成HTML全体で `position:sticky` の残存0件を確認。
+- push：リモート現行ファイルとローカル変更前ファイルの完全一致を確認してから push-files で main へ投入し、読み戻しでローカルと完全一致を確認。commit `b4802f31`。
+- 本番反映は次回の日次ワークフロー実行後。
+
+## 手動広告スロット追加（2026-12-10）
+
+- 背景：本番点検で、自動広告の除外以降このサイトには広告が一切表示されていない（収益ゼロ）ことが判明。社長指示「ちゃんと広告表示されるように全観測所点検」を受けて改修。
+- 原因：生成器（scripts/generate_site.mjs）の ADSENSE_SLOT_HTML の既定値が空文字で、Secrets 未登録の本番ではスロットが出力されていなかった（ローダーは同梱 adsense-code.html から出力されていたが、スロット無しでは広告は表示されない）。
+- 変更：ラブカと同一のスロットを生成器の既定値 DEFAULT_ADSENSE_SLOT_HTML として組み込み（発行者 ca-pub-9549524315892885、ユニット「rabuka-top」スロットID 9533069498、data-ad-format="auto"＋data-full-width-responsive="true"、main冒頭の div.ad-slot 配置）。ホロカの流用前例と同方式で、Secrets 登録に依存しない。ローダーの既存フォールバック（adsense-code.html）は変更なし。環境変数での上書き・"none" 無効化は従来どおり可能。デザイン・配置以外の変更なし。スロットのサイズ制限は社長判断で様子見のため入れていない。
+- 検証（ローカル生成）：880ページ生成、生成HTML 881/882ページに ins.adsbygoogle と data-ad-slot="9533069498" を確認（残り1件は /search/ リダイレクト専用ページで、ラブカでも同一仕様のため対象外）。リンクガード対象882ページ／リンク切れ0、ヒーローガード・品質ガード正常、verify_mylist.mjs ALL PASS。
+- push：リモート現行ファイル（blob c6577bb0）とローカル変更前ファイルの完全一致を確認してから push。本番反映は親側の即時ワークフロー実行による。
