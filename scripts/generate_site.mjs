@@ -1064,11 +1064,11 @@ ${fallers.length
 <h2>新着収録カード<a class="more-link" href="/all-card/">もっと見る</a></h2>
 <div class="hscroll hscroll-cards">${newest.map((c) => cardHtml(c)).join("")}</div>
 
-<h2>シリーズから探す</h2>
+<h2>シリーズから探す<a class="more-link" href="/series/">もっと見る</a></h2>
 <div class="hscroll hscroll-packs">${seriesList.map((p) =>
   `<div class="card"><div class="name"><a href="/series/${p.key}/">${esc(p.name)}</a></div><div class="muted">${p.members.length}種収録</div></div>`).join("")}</div>
 
-<h2>レアリティから探す</h2>
+<h2>レアリティから探す<a class="more-link" href="/rarity/">もっと見る</a></h2>
 <p>${rarityList.map(([r, ms]) =>
   `<a class="chip rarity" href="/rarity/${raritySlug(r)}/">${esc(r)}（${ms.length}）</a>`).join(" ")}</p>
 ${(RAKUTEN_GOODS.items || []).length ? `<h2>アイプリ関連商品</h2>
