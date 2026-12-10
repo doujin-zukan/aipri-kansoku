@@ -13,6 +13,7 @@ const BASE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DIST = path.join(BASE, "site-build", "dist");
 const SITE = "アイプリ買取＆販売価格観測所";
 const ORIGIN = "https://aipri.kurousagi-investor.com";
+const INDEXNOW_KEY = "fe8f383369642ef00d793e90f7a2d514"; // IndexNow（Bing系への即時通知）用キー。<key>.txt として公開配信する前提の値で秘密情報ではない。
 
 // AdSense差し込み口: 既定値は無効（ユニット未作成）。
 // 環境変数 ADSENSE_CODE（head内）/ ADSENSE_SLOT_HTML（main冒頭）で
@@ -1540,6 +1541,8 @@ if (fs.existsSync(CARD_IMG_SRC)) {
     "  ExpiresDefault \"access plus 0 seconds\"\n" +
     "</IfModule>\n");
 }
+// IndexNow キーファイルを dist ルートへ配置する（Bing系検索エンジンへの即時通知用）。
+writePage(`${INDEXNOW_KEY}.txt`, INDEXNOW_KEY);
 writePage("site.webmanifest", JSON.stringify({
   name: SITE,
   short_name: "アイプリ観測所",
