@@ -1574,6 +1574,8 @@ writePage("404.html", layout({
 }));
 writePage("robots.txt",
   `User-agent: *\nAllow: /\nSitemap: ${ORIGIN}/sitemap.xml\n`);
+writePage("ads.txt",
+  "google.com, pub-9549524315892885, DIRECT, f08c47fec0942fa0\n");
 writePage("sitemap.xml",
   `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
   sitemapUrls.map((u) => `<url><loc>${ORIGIN}${u}</loc><lastmod>${today}</lastmod></url>`).join("\n") +
