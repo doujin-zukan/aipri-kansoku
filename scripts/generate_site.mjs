@@ -237,6 +237,13 @@ for (const c of byCode.values()) {
   c.chg7 = changePct(bh, 7);
   c.chg7f = changePctFill(bh, 7); // トレンド補充専用（期間不足時は開始時点比）
   c.chg30 = changePct(bh, 30);
+  // フリマ相場の変動率（2026-12-10 PDCA、トレンド補充専用）:
+  // アイプリの買取価格は観測開始以来一度も変動しておらず（買取全818種で
+  // 変動0件）、買取履歴だけではトレンドが永遠に空になる。実際に動いて
+  // いるのはフリマ相場（変動189種）のため、トレンド選定の補充系列として
+  // フリマ履歴も使う。買取を優先し、フリマは買取に変動が無い分だけ使う。
+  c.fchg1 = changePct(c.hist.furima, 1);
+  c.fchg7f = changePctFill(c.hist.furima, 7);
   c.basePrice = c.buyFa?.price ?? c.buyGh?.price ?? 0;
   // 公開判定用の価格（2026-12-07 PDCA、他観測所の403事故の横展開）:
   // 最新行ではなく「最後に確認できた買取価格」の最大値で判定する。
@@ -785,10 +792,11 @@ function judgeBadge(j, extra = "") {
 function cardHtml(c, rank = null, thumbCls = "thumb", trend = null) {
   const bh = baseHist(c);
   // トレンド欄から呼ばれた場合のバッジ: 選定に使った期間（前日比 or
-  // 週間比）の変動率を表示し、週間比のカードには「週間」タグを付ける。
+  // 週間比）の変動率を表示し、週間比のカードには「週間」タグ、
+  // フリマ相場ベースのカードには「フリマ」タグを付ける。
   // 通常表示は従来どおり前日比（chg1）。
   const trendBadge = trend
-    ? chgBadge(trend.pct) + (trend.weekly ? ` <span class="ptag">週間</span>` : "")
+    ? chgBadge(trend.pct) + (trend.weekly ? ` <span class="ptag">週間</span>` : "") + (trend.furima ? ` <span class="ptag">フリマ</span>` : "")
     : chgBadge(c.chg1);
   const src = baseSrc(c);
   return `<div class="card">
@@ -908,7 +916,6 @@ const byBuyFaDesc = [...pubs].sort((a, b) =>
   (b.buyFa?.price ?? 0) - (a.buyFa?.price ?? 0));
 const byBuyGhDesc = [...pubs].sort((a, b) =>
   (b.buyGh?.price ?? 0) - (a.buyGh?.price ?? 0));
-const movers = pubs.filter((c) => c.hasImage && c.chg1 != null && Math.abs(c.chg1) > 0.05);
 // 高騰/下落は符号で分けてから並べる。混在プールの両端を切ると、片方向の
 // 該当が8件未満（0件の日は特に）の日に反対向きのカードが混入する
 // （2026-12-08 ラブカで社長発見：下落トレンド1位に +20.0% の上昇カード）。
@@ -921,41 +928,54 @@ const movers = pubs.filter((c) => c.hasImage && c.chg1 != null && Math.abs(c.chg
 // 補充カードはバッジ％を週間比に合わせ、「週間」タグで区別する
 // （cardHtml の trend 引数）。選定結果は {c, pct, weekly} の配列。
 const TREND_MAX = 8;
+// 選定プールは優先順に4つ（2026-12-10 PDCA）: 買取の前日比 → フリマの
+// 前日比 → 買取の週間比 → フリマの週間比。「前日比」を系列横断で先に
+// 揃え、週間比はその後で補う。フリマ系列のカードには「フリマ」タグを
+// 付け（cardHtml の trend 引数）、変動率の出典を明示する。
+// 選定結果は {c, pct, weekly, furima} の配列。
 function trendPicks(sign) {
   const inSign = (v) => v != null && (sign > 0 ? v > 0.05 : v < -0.05);
-  const picks = movers.filter((c) => inSign(c.chg1))
-    .sort((a, b) => Math.abs(b.chg1) - Math.abs(a.chg1))
-    .slice(0, TREND_MAX)
-    .map((c) => ({ c, pct: c.chg1, weekly: false }));
-  if (picks.length < TREND_MAX) {
-    const used = new Set(picks.map((p) => p.c.code));
-    const fill = pubs.filter((c) =>
-      c.hasImage && !used.has(c.code) && inSign(c.chg7f))
-      .sort((a, b) => Math.abs(b.chg7f) - Math.abs(a.chg7f));
-    for (const c of fill) {
+  const picks = [];
+  const used = new Set();
+  const takeFrom = (key, weekly, furima) => {
+    const pool = pubs.filter((c) =>
+      c.hasImage && !used.has(c.code) && inSign(c[key]))
+      .sort((a, b) => Math.abs(b[key]) - Math.abs(a[key]));
+    for (const c of pool) {
       if (picks.length >= TREND_MAX) break;
-      picks.push({ c, pct: c.chg7f, weekly: true });
+      picks.push({ c, pct: c[key], weekly, furima });
+      used.add(c.code);
     }
-  }
+  };
+  takeFrom("chg1", false, false);
+  takeFrom("fchg1", false, true);
+  takeFrom("chg7f", true, false);
+  takeFrom("fchg7f", true, true);
   return picks;
 }
 const risers = trendPicks(1);
 const fallers = trendPicks(-1);
 // 空欄パネルの出し分け: 前日比・週間比のどちらかで変動が記録されて
 // いれば「ありませんでした」、どちらの変動も無い観測初期だけ案内文。
+// フリマ系列の変動も含める（買取だけ見るとアイプリでは常に空になる）。
 const anyTrendMove = pubs.some((c) => c.hasImage &&
   ((c.chg1 != null && Math.abs(c.chg1) > 0.05) ||
-   (c.chg7f != null && Math.abs(c.chg7f) > 0.05)));
+   (c.chg7f != null && Math.abs(c.chg7f) > 0.05) ||
+   (c.fchg1 != null && Math.abs(c.fchg1) > 0.05) ||
+   (c.fchg7f != null && Math.abs(c.fchg7f) > 0.05)));
 // 価格変化が一度でも記録されたか（プレースホルダ文の出し分け用）。
 // 変化の記録があるのに「記録され次第表示します」と出すのは誤り
 // （2026-12-10 社長指摘）。anyTrendMove が false でも、記録自体は
 // 存在するケース（変動が相殺されて現在値が開始時点と同水準等）を
-// 拾うため、履歴そのものを見る。
+// 拾うため、履歴そのものを見る。フリマ履歴も対象にする。
 const anyRecordedChange = pubs.some((c) => {
-  const prices = baseHist(c).filter((h) => h.price != null)
-    .map((h) => h.price);
-  return prices.length > 1 &&
-    Math.min(...prices) !== Math.max(...prices);
+  const varied = (hist) => {
+    const prices = hist.filter((h) => h.price != null)
+      .map((h) => h.price);
+    return prices.length > 1 &&
+      Math.min(...prices) !== Math.max(...prices);
+  };
+  return varied(baseHist(c)) || varied(c.hist.furima);
 });
 // 再発防止ガード: 履歴が2日以上あり価格変化の記録も存在するのに、
 // トレンドが両方向とも空なら生成ロジック側の異常として警告する。
