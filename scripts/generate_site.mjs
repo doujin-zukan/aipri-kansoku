@@ -557,6 +557,7 @@ span.card-photo.ph{height:268px;font-size:12px;vertical-align:top}
 .rank-badge.r2{background:#d6d3d1;color:#44403c}
 .rank-badge.r3{background:#c4b5fd;color:#4c1d95}
 table{border-collapse:collapse;width:100%;background:#fff;font-size:14px;border-radius:12px;overflow:hidden}
+@media(max-width:720px){table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}} /* 2026-12-10 文字バグ点検: スマホ幅で表が画面外へはみ出し文字が切れるのを防ぐ */
 th,td{border-bottom:1px solid #ede9fe;padding:8px 10px;text-align:left;vertical-align:middle}
 th{background:#f5f3ff;font-size:12px;color:#78716c}
 .muted{color:#78716c;font-size:13px}
@@ -1614,17 +1615,22 @@ console.log(`generated: ${sitemapUrls.length} pages (cards=${pubs.length}, serie
       }
     }
   }
-  // ヒーロークラスガード（2026-12-10 PDCA）: バナー専用クラス .hero
-  // （line-height:0）をテキストパネルが流用すると、中の文字行が潰れて
-  // 重なる。トップに .hero がバナー以外で現れたら警告する。
-  const indexHtml = fs.readFileSync(path.join(DIST, "index.html"), "utf8");
-  const heroUses = (indexHtml.match(/class="hero"/g) || []).length;
-  console.log(`[ヒーローガード] トップの .hero 使用: ${heroUses} 件（バナーの1件が正常）`);
-  if (heroUses !== 1) {
-    const l = `.hero の使用が ${heroUses} 件あります。テキストパネルは .hero-panel を使うこと（.hero の line-height:0 で文字が重なります）`;
-    console.log(`::warning::[ヒーローガード] ${l}`);
-    console.warn(`⚠⚠⚠ [ヒーローガード] ${l}`);
+  // ヒーロークラスガード（2026-12-10 文字重なりPDCA）: バナー専用
+  // .hero（line-height:0）をテキスト要素が流用すると文字行が潰れて
+  // 重なる。全ページで .hero はバナーの1件だけが正常（トップ限定の
+  // 検査では詳細ページの価格ボックス流用を見逃したため全ページ検査）。
+  let heroBad = 0;
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    const uses = (html.match(/class="hero"/g) || []).length;
+    if (uses > 1) { // 0件はリダイレクト専用ページ等で正常
+      heroBad++;
+      const l = `${path.relative(DIST, f)}: .hero 使用 ${uses} 件（バナーの1件が正常。テキストは .hero-panel 等の別クラスを使うこと）`;
+      console.log(`::warning::[ヒーローガード] ${l}`);
+      console.warn(`⚠⚠⚠ [ヒーローガード] ${l}`);
+    }
   }
+  console.log(`[ヒーローガード] 全${htmlFiles.length}ページ検査 / 異常 ${heroBad} ページ`);
   console.log(`[リンクガード] 内部リンク総点検: 対象 ${htmlFiles.length} ページ / リンク切れ ${deadLinks.size} 件`);
   if (deadLinks.size) {
     const list = [...deadLinks.entries()]
