@@ -484,7 +484,7 @@ const CSS = `
 body{margin:0;font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans",Meiryo,sans-serif;color:#26221c;background:#fbfaff;line-height:1.65}
 a{color:#7c3aed;text-decoration:none}
 a:hover{text-decoration:underline}
-header{background:#fff;border-bottom:1px solid #ede9fe;position:sticky;top:0;z-index:50}
+header{background:#fff;border-bottom:1px solid #ede9fe}
 .header-inner{max-width:1080px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:18px;flex-wrap:wrap}
 .site-title{font-size:19px;font-weight:800;color:#26221c;white-space:nowrap}
 .site-title a{color:#26221c}
