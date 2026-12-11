@@ -1576,6 +1576,10 @@ writePage("robots.txt",
   `User-agent: *\nAllow: /\nSitemap: ${ORIGIN}/sitemap.xml\n`);
 writePage("ads.txt",
   "google.com, pub-9549524315892885, DIRECT, f08c47fec0942fa0\n");
+// 存在しないURLが500になる問題の修正（2026-12-11品質チェックで発見、全サイト共通）。
+// ルートに ErrorDocument が無いと Xserver 側で 500 になるため、生成した
+// 404.html を明示的に紐付ける。
+writePage(".htaccess", "ErrorDocument 404 /404.html\n");
 writePage("sitemap.xml",
   `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
   sitemapUrls.map((u) => `<url><loc>${ORIGIN}${u}</loc><lastmod>${today}</lastmod></url>`).join("\n") +
