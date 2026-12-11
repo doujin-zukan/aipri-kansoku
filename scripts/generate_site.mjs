@@ -340,6 +340,78 @@ function marketCommentary(c) {
   return `<h2>市況解説</h2>\n<p>${sents.slice(0, 4).join("")}</p>\n`;
 }
 
+// 価格入力による割高・割安判定（2026-12-12 社長指示）: カードページに
+// 価格入力欄と判定ボタンを置き、入力価格を当サイトの記録と比べて
+// クライアント側JS（app.js）だけで判定する。必要な価格データは生成時に
+// data属性へ埋め込む。アイプリには店舗販売価格が無いため、販売相当は
+// 市況解説と同方式でフリマ相場中央値（最新記録で出品がある場合のみ）に
+// 読み替える。補足として過去30日のフリマ相場記録平均（記録2件以上の
+// 場合のみ）と買取価格2店舗との差を出す。データが無い項目は出さず、
+// フリマ相場中央値が無いカードは「判定できません」と表示して、記録の
+// ある価格との差だけを示す。
+function priceCheckHtml(c) {
+  const furimaDisp = (c.fstat && c.fstat.count > 0 &&
+    c.fstat.median != null && c.fstat.median > 0) ? c.fstat : null;
+  const avgRows = c.fstats.filter((f) => f.count > 0 &&
+    f.median != null && f.median > 0 &&
+    f.date >= addDays(today, -29) && f.date <= today);
+  const avg30 = avgRows.length >= 2 ? {
+    avg: Math.round(avgRows.reduce((s, f) => s + f.median, 0) /
+      avgRows.length),
+    n: avgRows.length,
+    from: avgRows[0].date,
+    to: avgRows[avgRows.length - 1].date,
+  } : null;
+  const buyFa = (c.buyFa && c.buyFa.price != null && c.buyFa.price > 0)
+    ? c.buyFa : null;
+  const buyGh = (c.buyGh && c.buyGh.price != null && c.buyGh.price > 0)
+    ? c.buyGh : null;
+  if (!furimaDisp && !avg30 && !buyFa && !buyGh) {
+    return `<h2>この価格は割高？割安？</h2>\n<div class="panel">` +
+      `<p class="muted" style="margin:0">判定に使える価格記録が` +
+      `ありません。</p></div>\n`;
+  }
+  const attrs = [];
+  if (furimaDisp) {
+    attrs.push(`data-furima-median="${furimaDisp.median}"`,
+      `data-furima-date="${esc(furimaDisp.date)}"`,
+      `data-furima-count="${furimaDisp.count}"`);
+  }
+  if (avg30) {
+    attrs.push(`data-avg30="${avg30.avg}"`, `data-avg30-n="${avg30.n}"`,
+      `data-avg30-from="${esc(avg30.from)}"`,
+      `data-avg30-to="${esc(avg30.to)}"`);
+  }
+  if (buyFa) {
+    attrs.push(`data-buy-fa="${buyFa.price}"`,
+      `data-buy-fa-date="${esc(buyFa.date)}"`);
+  }
+  if (buyGh) {
+    attrs.push(`data-buy-gh="${buyGh.price}"`,
+      `data-buy-gh-date="${esc(buyGh.date)}"`);
+  }
+  const intro = furimaDisp
+    ? `気になる販売価格を入力すると、フリマ相場中央値` +
+      `（${yen(furimaDisp.median)}・${furimaDisp.date}記録）など` +
+      `当サイトの記録と比べて割高・割安を判定します。`
+    : `現在の相場（フリマ相場中央値）の記録がないため割高・割安の` +
+      `判定はできませんが、価格を入力すると記録のある価格との差を` +
+      `表示します。`;
+  return `<h2>この価格は割高？割安？</h2>
+<div class="panel price-check" data-price-check ${attrs.join(" ")}>
+<p class="muted" style="margin-top:0">${intro}</p>
+<form class="price-check-form">
+<label for="pc-input">価格</label>
+<input id="pc-input" type="text" inputmode="numeric" autocomplete="off" placeholder="例：1500">
+<span>円</span>
+<button class="btn" type="submit">判定する</button>
+</form>
+<div class="pc-result" aria-live="polite"></div>
+<p class="muted small" style="margin-bottom:0">判定は当サイトの記録との比較による目安です。カードの状態や送料などは含みません。</p>
+</div>
+`;
+}
+
 for (const c of byCode.values()) {
   c.sellSy = latest(c.hist.surugaya);
   c.sellFa = latest(c.hist.fullahead);
@@ -684,6 +756,13 @@ th{background:#f5f3ff;font-size:12px;color:#78716c}
 .btn:hover{background:#7c3aed;text-decoration:none}
 .btn.ghost{background:#fff;color:#7c3aed;border:1px solid #8b5cf6}
 .btn.mylist-on{background:#7c3aed;color:#fff}
+.price-check-form{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.price-check-form label{font-weight:700;font-size:14px}
+.price-check-form input{flex:1 1 180px;min-width:0;padding:10px 12px;font-size:16px;border:1px solid #ddd6fe;border-radius:10px;background:#fff}
+.pc-verdict{font-size:17px;font-weight:800;margin:14px 0 6px}
+.pc-verdict .badge{font-size:15px;padding:3px 14px;margin-right:8px}
+.pc-row{display:flex;justify-content:space-between;gap:6px 14px;flex-wrap:wrap;margin-top:7px;font-size:13px;color:#57534e}
+.pc-row b{color:#26221c;text-align:right}
 .big-price{font-size:30px;font-weight:800;line-height:1.2}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
 footer{background:#fff;border-top:1px solid #ede9fe;padding:20px 16px 84px;font-size:12px;color:#78716c}
@@ -747,6 +826,90 @@ const APP_JS = `
     btn.setAttribute('aria-expanded', open ? 'true' : 'false');
     btn.setAttribute('aria-label', open ? 'メニューを閉じる' : 'メニューを開く');
     btn.textContent = open ? '✕' : '☰';
+  });
+})();
+// 価格入力による割高・割安判定（カードページのみ。判定基準は生成時に
+// data属性へ埋め込んだフリマ相場中央値で、過去30日の記録平均と
+// 買取価格との差は補足行として出す。データが無い項目は表示しない）
+(function(){
+  var boxes = document.querySelectorAll('[data-price-check]');
+  if (!boxes.length) return;
+  function yen(n){ return '¥' + Math.round(n).toLocaleString('ja-JP'); }
+  function signedYen(n){ return (n > 0 ? '+' : n < 0 ? '-' : '±') + yen(Math.abs(n)).slice(0); }
+  function pctText(p){ return (p > 0 ? '+' : '') + p.toFixed(1) + '%'; }
+  function dateText(d){ return /^\\d{4}-\\d{2}-\\d{2}$/.test(d || '') ? d : ''; }
+  function diffRow(label, base, input, note){
+    var diff = input - base;
+    var pct = (input - base) / base * 100;
+    var word = diff > 0 ? '高い' : diff < 0 ? '安い' : '同額';
+    return '<div class="pc-row"><span>' + label + '</span><b>' + yen(base) +
+      (note ? '（' + note + '）' : '') + '／入力価格は' +
+      (diff === 0 ? '同額' : yen(Math.abs(diff)) + word) +
+      '（' + pctText(pct) + '）</b></div>';
+  }
+  function buyRow(label, buy, input, date){
+    var diff = input - buy;
+    var ratio = Math.round(input / buy * 100);
+    var note = dateText(date) ? dateText(date) + '記録' : '';
+    var tail = diff < 0
+      ? '入力価格は買取価格を' + yen(-diff) + '下回っています'
+      : '入力価格との差 ' + signedYen(diff) + '（買取価格の約' + ratio + '%）';
+    return '<div class="pc-row"><span>' + label + '</span><b>' + yen(buy) +
+      (note ? '（' + note + '）' : '') + '／' + tail + '</b></div>';
+  }
+  boxes.forEach(function(box){
+    var form = box.querySelector('.price-check-form');
+    var input = box.querySelector('#pc-input');
+    var result = box.querySelector('.pc-result');
+    if (!form || !input || !result) return;
+    var d = box.dataset;
+    form.addEventListener('submit', function(ev){
+      ev.preventDefault();
+      var price = Number(String(input.value).replace(/[,，¥円\\s]/g, ''));
+      if (!isFinite(price) || price < 1) {
+        result.innerHTML = '<p class="muted">1円以上の価格を数字で入力してください。</p>';
+        input.focus();
+        return;
+      }
+      price = Math.round(price);
+      var rows = '';
+      var head = '';
+      var median = Number(d.furimaMedian) || 0;
+      if (median > 0) {
+        var pct = (price - median) / median * 100;
+        var cls, label, word;
+        if (pct <= -20) { cls = 'buy'; label = 'かなり割安'; }
+        else if (pct <= -5) { cls = 'buy'; label = '割安'; }
+        else if (pct < 5) { cls = 'fair'; label = '相場並み'; }
+        else if (pct < 20) { cls = 'wait'; label = 'やや割高'; }
+        else { cls = 'high'; label = '割高'; }
+        word = pct > 0.05 ? '約' + Math.abs(pct).toFixed(1) + '%高い'
+          : pct < -0.05 ? '約' + Math.abs(pct).toFixed(1) + '%安い' : 'ほぼ同額';
+        head = '<div class="pc-verdict"><span class="badge ' + cls + '">' +
+          label + '</span>' + yen(price) + 'はフリマ相場中央値より' +
+          word + '価格です</div>';
+        var note = [dateText(d.furimaDate) ? dateText(d.furimaDate) + '記録' : '',
+          Number(d.furimaCount) > 0 ? '出品' + Number(d.furimaCount) + '件' : '']
+          .filter(Boolean).join('・');
+        rows += diffRow('フリマ相場中央値（販売相当）', median, price, note);
+      } else {
+        head = '<div class="pc-verdict">判定できません' +
+          '<span class="muted small">（現在の相場記録がないため）</span></div>';
+      }
+      var avg30 = Number(d.avg30) || 0;
+      if (avg30 > 0) {
+        var avgNote = [dateText(d.avg30From) && dateText(d.avg30To)
+            ? dateText(d.avg30From) + '〜' + dateText(d.avg30To) : '',
+          Number(d.avg30N) > 0 ? Number(d.avg30N) + '件の記録' : '']
+          .filter(Boolean).join('・');
+        rows += diffRow('過去30日のフリマ相場平均', avg30, price, avgNote);
+      }
+      var buyFa = Number(d.buyFa) || 0;
+      if (buyFa > 0) rows += buyRow('買取価格（フルアヘッド）', buyFa, price, d.buyFaDate);
+      var buyGh = Number(d.buyGh) || 0;
+      if (buyGh > 0) rows += buyRow('買取価格（ゴールデンホビー）', buyGh, price, d.buyGhDate);
+      result.innerHTML = head + rows;
+    });
   });
 })();
 `;
@@ -1455,7 +1618,7 @@ ${j.key === "none" ? "" : `<div style="margin:8px 0">${judgeBadge(j, ' style="fo
 </div>
 <p class="muted small" style="margin-top:10px">${c.hasFurima ? "フリマ相場はYahoo!フリマに出品中の価格（検索1ページ目、最大100件）の統計です。通常版とパラレル版・サイン版は分けて集計し、同名の再録カードはまとめて集計しています。" : ""}買取価格は出典ごとに併記しており、店舗によって性質が異なるため単純比較はできません。</p>
 <p style="margin-top:14px"><button class="btn ghost" type="button" data-mylist="${esc(c.code)}">☆ ポートフォリオに追加</button></p>
-${marketCommentary(c)}<h2>価格推移</h2>
+${priceCheckHtml(c)}${marketCommentary(c)}<h2>価格推移</h2>
 <div class="panel">${priceChart([
 { label: "フリマ相場（中央値）", color: "#db2777", hist: c.hist.furima },
 { label: "買取価格（フルアヘッド）", color: "#7c3aed", hist: c.hist.fullahead_buy },
