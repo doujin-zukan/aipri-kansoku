@@ -638,7 +638,7 @@ const aflLink = (itemUrl) => {
   return "https://hb.afl.rakuten.co.jp/ichiba/" + id4 +
     "/?pc=" + encodeURIComponent(itemUrl) + "&link_type=hybrid_url";
 };
-const goodsHtml = (g) => `<div class="card goods"><a href="${aflLink(g.url)}" target="_blank" rel="sponsored nofollow noopener"><img class="goods-img" src="${esc(g.img)}" alt="${esc(g.name)}" width="150" height="150" loading="lazy"><div class="name">${esc(g.name)}</div><div class="price-row"><span class="price">${yen(g.price)}</span></div><div class="muted">${esc(g.shop)}</div></a></div>`;
+const goodsHtml = (g) => `<div class="card goods"><a href="${aflLink(g.url)}" target="_blank" rel="sponsored nofollow noopener"><img class="goods-img" src="${esc(g.img)}" alt="${esc(g.name)}" width="150" height="150" loading="lazy" decoding="async"><div class="name">${esc(g.name)}</div><div class="price-row"><span class="price">${yen(g.price)}</span></div><div class="muted">${esc(g.shop)}</div></a></div>`;
 
 // ---------- 指数 ----------
 // アイプリ指数: 基準日（観測開始日）の基準価格上位100種を固定
@@ -957,9 +957,8 @@ function navHtml(active) {
 // 見える事故になる（2026-12-07 マイリスト★: CSS の版数だけ上げて
 // app.js を上げ忘れた）。内容が変われば URL が必ず変わり、日次ビルド
 // でもビルド日成分で毎日 URL が更新される。
-const ASSET_DAY = today.replaceAll("-", "");
 const assetVer = (s) =>
-  ASSET_DAY + "-" + createHash("sha256").update(s).digest("hex").slice(0, 8);
+  createHash("sha256").update(s).digest("hex").slice(0, 8);
 const CSS_V = assetVer(CSS);
 const APP_V = assetVer(APP_JS);
 const ICON_DIR_V = path.join(BASE, "assets", "icon");
@@ -990,6 +989,8 @@ function layout({ title, desc, path: p, body, active = "",
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${SITE}">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"${SITE}","url":"${ORIGIN}/"}</script>
+<link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin>
+<link rel="preload" as="image" href="/assets/header.webp" fetchpriority="high">
 <link rel="stylesheet" href="/style.css?v=${CSS_V}">
 <link rel="icon" href="/favicon.ico?v=${ICON_V}" sizes="any">
 <link rel="icon" type="image/png" href="/favicon.png?v=${ICON_V}">
@@ -998,7 +999,7 @@ function layout({ title, desc, path: p, body, active = "",
 <meta name="theme-color" content="#8b5cf6">
 ${extraHead}${ADSENSE_CODE ? ADSENSE_CODE + "\n" : ""}</head>
 <body>
-<header><div class="hero"><a href="/"><img src="/assets/header.webp" alt="${SITE}"></a></div><div class="header-inner">
+<header><div class="hero"><a href="/"><img src="/assets/header.webp" alt="${SITE}" fetchpriority="high" decoding="async"></a></div><div class="header-inner">
 <div class="site-title"><a href="/">アイプリカード<span class="accent">買取＆相場</span>観測所</a></div>
 <button class="menu-btn" id="menu-btn" type="button" aria-label="メニューを開く" aria-expanded="false" aria-controls="main-nav">☰</button>
 <nav class="main" id="main-nav">${nav.main}</nav>
@@ -1053,7 +1054,7 @@ function thumbHtml(item, cls = "thumb") {
     ? ` style="width:${s[0]}px;height:${s[1]}px;display:inline-flex;align-items:center;justify-content:center"`
     : "";
   if (item.image_url) {
-    return `<img class="${cls}" src="${esc(item.image_url)}" alt="${esc([item.name, item.card_code || item.code, item.rarity, item.parallel ? "パラレル" : "", item.variant].filter(Boolean).join(" ") + " カード画像")}" loading="lazy"${sizeAttr}>`;
+    return `<img class="${cls}" src="${esc(item.image_url)}" alt="${esc([item.name, item.card_code || item.code, item.rarity, item.parallel ? "パラレル" : "", item.variant].filter(Boolean).join(" ") + " カード画像")}" loading="lazy" decoding="async"${sizeAttr}>`;
   }
   return `<span class="${cls} ph"${phStyle}>画像なし</span>`;
 }
@@ -1425,7 +1426,7 @@ page("all-card/index.html", "/all-card/", "カード一覧",
     return '<svg class="spark" width="200" height="40" viewBox="0 0 200 40"><polyline points="'+pts+'" fill="none" stroke="#8b5cf6" stroke-width="2"/></svg>';
   }
   function thumb(c){
-    return c.img ? '<img class="thumb" width="54" height="76" style="width:54px;height:76px;object-fit:cover" src="'+c.img+'" alt="'+String((c.name||'')+' '+(c.cardCode||c.code||'')+' '+(c.rarity||'')+(c.parallel?' パラレル':'')+(c.variant?' '+c.variant:'')+' カード画像').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')+'" loading="lazy">'
+    return c.img ? '<img class="thumb" width="54" height="76" style="width:54px;height:76px;object-fit:cover" src="'+c.img+'" alt="'+String((c.name||'')+' '+(c.cardCode||c.code||'')+' '+(c.rarity||'')+(c.parallel?' パラレル':'')+(c.variant?' '+c.variant:'')+' カード画像').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')+'" loading="lazy" decoding="async">'
                  : '<span class="thumb ph" style="width:54px;height:76px;display:inline-flex;align-items:center;justify-content:center">画像なし</span>';
   }
   function render(){
@@ -1543,7 +1544,7 @@ var arrow = p>0.05?'▲':p<-0.05?'▼':'―';
 return '<span class="chg '+cls+'">'+arrow+(p>0?'+':'')+p.toFixed(1)+'%</span>';
 }
 function thumb(x){
-return x.img ? '<img class="thumb" width="54" height="76" style="width:54px;height:76px;object-fit:cover" src="'+x.img+'" alt="'+String((x.name||'')+' '+(x.cardCode||x.code||'')+' '+(x.rarity||'')+(x.parallel?' パラレル':'')+(x.variant?' '+x.variant:'')+' カード画像').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')+'" loading="lazy">'
+return x.img ? '<img class="thumb" width="54" height="76" style="width:54px;height:76px;object-fit:cover" src="'+x.img+'" alt="'+String((x.name||'')+' '+(x.cardCode||x.code||'')+' '+(x.rarity||'')+(x.parallel?' パラレル':'')+(x.variant?' '+x.variant:'')+' カード画像').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')+'" loading="lazy" decoding="async">'
              : '<span class="thumb ph" style="width:54px;height:76px;display:inline-flex;align-items:center;justify-content:center">画像なし</span>';
 }
 function render(){
@@ -1967,7 +1968,12 @@ writePage("ads.txt",
 // 存在しないURLが500になる問題の修正（2026-12-11品質チェックで発見、全サイト共通）。
 // ルートに ErrorDocument が無いと Xserver 側で 500 になるため、生成した
 // 404.html を明示的に紐付ける。
-writePage(".htaccess", "ErrorDocument 404 /404.html\n");
+writePage(".htaccess", "ErrorDocument 404 /404.html\n" +
+  "<IfModule mod_headers.c>\n" +
+  "  <FilesMatch \"\\.webp$\">\n" +
+  "    Header set Cache-Control \"public, max-age=604800\"\n" +
+  "  </FilesMatch>\n" +
+  "</IfModule>\n");
 writePage("sitemap.xml",
   `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
   sitemapUrls.map((u) => `<url><loc>${ORIGIN}${u}</loc><lastmod>${today}</lastmod></url>`).join("\n") +
