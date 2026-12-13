@@ -1071,15 +1071,24 @@ function judgeBadge(j, extra = "") {
   return j.key === "none" ? ""
     : `<span class="badge ${j.key}"${extra}>${esc(j.label)}</span>`;
 }
+// 品質ガード（PDCA 2026-12-13、全観測所共通）: 変動率バッジは
+// カード行に表示する価格（表示価格）の横に出る。表示価格が無い
+// （「—」）のに、別系列（買取等）の変動率だけが出ると「価格が
+// 無いのに高騰」表示になる（アイカツ E1-79 社長指摘。原因は
+// baseHist のフォールバック系列で chg を計算し、表示価格の有無を
+// 選定・描画のどちらでも見ていなかったこと）。
+// 対策は二重: (1) トレンド選定は表示価格があるカードだけ、
+// (2) バッジ描画も表示価格が無ければ出さない。
+function hasDispPrice(c) { return latest(baseHist(c))?.price > 0; }
 function cardHtml(c, rank = null, thumbCls = "thumb", trend = null) {
   const bh = baseHist(c);
   // トレンド欄から呼ばれた場合のバッジ: 選定に使った期間（前日比 or
   // 週間比）の変動率を表示し、週間比のカードには「週間」タグ、
   // フリマ相場ベースのカードには「フリマ」タグを付ける。
   // 通常表示は従来どおり前日比（chg1）。
-  const trendBadge = trend
+  const trendBadge = !hasDispPrice(c) ? "" : trend
     ? chgBadge(trend.pct) + (trend.weekly ? ` <span class="ptag">週間</span>` : "") + (trend.furima ? ` <span class="ptag">フリマ</span>` : "")
-    : chgBadge(c.chg1);
+    : (hasDispPrice(c) ? chgBadge(c.chg1) : "");
   const src = baseSrc(c);
   return `<div class="card">
 <div class="card-top">${thumbHtml(c, thumbCls)}<div class="card-main">
@@ -1221,7 +1230,7 @@ function trendPicks(sign) {
   const used = new Set();
   const takeFrom = (key, weekly, furima) => {
     const pool = pubs.filter((c) =>
-      c.hasImage && !used.has(c.code) && inSign(c[key]))
+      c.hasImage && hasDispPrice(c) && !used.has(c.code) && inSign(c[key]))
       .sort((a, b) => Math.abs(b[key]) - Math.abs(a[key]));
     for (const c of pool) {
       if (picks.length >= TREND_MAX) break;
@@ -1237,6 +1246,13 @@ function trendPicks(sign) {
 }
 const risers = trendPicks(1);
 const fallers = trendPicks(-1);
+// 再発防止ガード: 表示価格の無いカードがトレンドに混入したら警告
+// （hasDispPrice フィルタが外れた場合に当日気づくため）。
+for (const p of [...risers, ...fallers]) {
+  if (!hasDispPrice(p.c)) {
+    console.warn(`⚠⚠⚠ [品質ガード] 表示価格なしカードがトレンドに混入: ${p.c.code} ${p.c.name}`);
+  }
+}
 // 空欄パネルの出し分け: 前日比・週間比のどちらかで変動が記録されて
 // いれば「ありませんでした」、どちらの変動も無い観測初期だけ案内文。
 // フリマ系列の変動も含める（買取だけ見るとアイプリでは常に空になる）。
@@ -1287,7 +1303,6 @@ const SISTER_SITES = [
   { key: "motorola", name: "モトローラ買取＆販売価格観測所", url: "https://motorola.kurousagi-investor.com/", desc: "モトローラ製スマートフォンの買取価格・販売価格を毎日記録" },
   { key: "gundam", name: "ガンダムカード買取＆販売価格観測所", url: "https://gundam.kurousagi-investor.com/", desc: "ガンダムカードゲーム（GCG）の買取価格・販売価格・フリマ相場を毎日記録" },
   { key: "pixel", name: "Google Pixel買取＆販売価格観測所", url: "https://pixel.kurousagi-investor.com/", desc: "Google Pixelスマートフォンの買取価格・販売価格を毎日記録" },
-  { key: "galaxy", name: "Galaxy買取＆販売価格観測所", url: "https://galaxy.kurousagi-investor.com/", desc: "Galaxyスマートフォンの買取価格・販売価格を毎日記録" },
   { key: "xperia", name: "Xperia買取＆販売価格観測所", url: "https://xperia.kurousagi-investor.com/", desc: "Xperiaスマートフォンの買取価格・販売価格を毎日記録" },
   { key: "digimon", name: "デジモンカード買取＆販売価格観測所", url: "https://digimon.kurousagi-investor.com/", desc: "デジモンカードゲームの買取価格・販売価格を毎日記録" },
   { key: "honke", name: "黒うさぎの秘密のアトリエ", url: "https://kurousagi-investor.com/", desc: "運営者の本家ブログ。資産運用とセミリタイアの記録" },
@@ -1419,7 +1434,7 @@ page("all-card/index.html", "/all-card/", "カード一覧",
       '<div class="name"><a href="'+c.url+'">'+c.name+'</a></div>' +
       '<div class="code">'+c.cardCode+'</div>' +
       '<span class="chip rarity">'+c.rarity+'</span><span class="chip">'+c.series+'</span></div></div>' +
-      '<div class="price-row"><span>'+c.baseLabel+'</span><span><b>'+yen(c.base)+'</b> '+chg(c.chg1)+'</span></div>' +
+      '<div class="price-row"><span>'+c.baseLabel+'</span><span><b>'+yen(c.base)+'</b> '+(c.base==null?'':chg(c.chg1))+'</span></div>' +
       '<div class="price-row"><span>買取（フルアヘッド）</span><b>'+yen(c.buyFa)+'</b></div>' +
       '<div class="price-row"><span>買取（ゴールデンホビー）</span><b>'+yen(c.buyGh)+'</b></div>' +
       spark(c.hist) +
@@ -1563,7 +1578,7 @@ return '<div class="card"><div class="card-top">' + thumb(c) + '<div class="card
 '<div class="name"><a href="'+c.url+'">'+c.name+'</a></div>' +
 '<div class="code">'+c.cardCode+'</div>' +
 '<span class="chip rarity">'+c.rarity+'</span><span class="chip">'+c.series+'</span></div></div>' +
-'<div class="price-row"><span>'+c.baseLabel+'</span><span><b>'+yen(c.base)+'</b> '+chg(c.chg1)+'</span></div>' +
+'<div class="price-row"><span>'+c.baseLabel+'</span><span><b>'+yen(c.base)+'</b> '+(c.base==null?'':chg(c.chg1))+'</span></div>' +
 '<div class="price-row"><span>買取（フルアヘッド）</span><b>'+yen(c.buyFa)+'</b></div>' +
 '<div class="price-row"><span>買取（ゴールデンホビー）</span><b>'+yen(c.buyGh)+'</b></div>' +
 '<div style="margin-top:8px">'+(c.judgeKey==='none'?'':'<span class="badge '+c.judgeKey+'">'+c.judgeLabel+'</span> ') +
