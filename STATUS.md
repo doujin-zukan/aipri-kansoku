@@ -303,3 +303,8 @@
 - ローカル検証（2026-12-13）：selfhost_all targets=818 kept=0 saved=818 unresolved=0 dup_hash=0 shared_bad=0（未取得0件）。WebP 818件・合計約41MB・平均49KB・最大88KB、寸法は原画どおり（275×400等）。生成880ページ、カード画像の外部参照0件（残る外部7件は楽天グッズ画像でカード画像ではない）、alt空欄0、リンク切れ0、品質／ヒーローガード異常0、verify_mylist.mjs ALL PASS。生成物 site-build/dist は検証後削除。ローカル取得済みWebPとDB更新は手元に保持（バイナリのため connector push はせず、Actions が再取得して commit する設計）。
 - Actions前提：daily.yml は Pillow 導入済み・collect.py all 実行・Export SQL dump ステップで git add -A するため、selfhost_all が保存した assets/card-img/*.webp と更新後 kansoku.sql の両方が commit される（加えて selfhost_all 自身も Actions 上で assets を commit/push する）。1回上限1600件に対し対象818件のため、dispatch 1回で全件自前化が完了する見込み。
 - 本番反映は親の dispatch 待ち（push 時点では本番はまだ外部参照）。
+
+## 型番パース失敗の横展開点検（2026-12-13 社長指示、ラブカLL!欠落の再発防止）
+- 実測：フルアヘッド739レコード→739行（脱落0）、ゴールデンホビー484商品→484行（脱落0）、CODE_RE不一致0、マスタ818種＝DB818種で完全一致。現時点で収録漏れは検出されず。ただし脱落時の記録が無く、新接頭辞（アイプリバースV型番等）が来たら無言で落ちる/series=otherに埋もれる構造だった。公式全種類数との照合は公式一覧が機械可読でないため未実施（収集元2源の全件一致までが確認範囲）。フルアヘッドは買取価格>0のクエリ条件のため、価格0のカードは源の時点で対象外。
+- 修正（scripts/collect.py）：①型番なし行（フルアヘッド/ゴールデン/駿河屋）・CODE_RE不一致の未知型番を集計しstderr警告＋runs(source='unparsed')に記録 ②runs noteに records/rows を明記（ゴールデンの空noteも解消）。
+- 検証：py_compile OK、合成入力で脱落記録を確認、実源で脱落0を確認。

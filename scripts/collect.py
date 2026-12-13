@@ -88,6 +88,35 @@ SY_INTERVAL = 2.0  # 商品ページ取得間隔（秒）
 # APR3M-006 のように弾数の後に M が付くミルフィー版もある。
 CODE_RE = re.compile(
     r"^(APR|AP|OASP|OAP|OA|OM|OG|APP|SP|M|G)(\d*M?)-(\d{3}|★+|\d+)(P?)$")
+
+# 型番パースに失敗して捨てた行の記録（PDCA 2026-12-13、ラブカ
+# LL! 表記欠落の横展開）。捨てた行は main() で stderr 警告＋
+# runs(source='unparsed') に残し、無言で落とさない。
+UNPARSED_CODES = []
+
+
+def _record_unparsed(item):
+    item = str(item).strip()
+    if item and item not in UNPARSED_CODES:
+        UNPARSED_CODES.append(item)
+
+
+def _flush_unparsed(conn, today):
+    if not UNPARSED_CODES:
+        return
+    note = "unparsed dropped: " + ",".join(UNPARSED_CODES[:50])
+    print("WARNING " + note, file=sys.stderr)
+    try:
+        conn.execute(
+            """INSERT OR REPLACE INTO runs
+               (date, source, fetched, stored, note)
+               VALUES (?, 'unparsed', ?, 0, ?)""",
+            (today, len(UNPARSED_CODES), note))
+        conn.commit()
+    except Exception:
+        pass
+
+
 SERIES_FAMILY = {
     "AP": ("ap", "ひみつのアイプリ"),
     "APR": ("apr", "ひみつのアイプリ リング"),
@@ -152,6 +181,9 @@ def split_code(raw_code):
     code = norm(raw_code).upper()
     m = CODE_RE.match(code)
     if not m:
+        # 新接頭辞等の可能性。行は series=other で残るが、
+        # 無言にせず記録する（新弾の型番表記変更の検知用）。
+        _record_unparsed("unknown code format: " + code)
         return code, False
     fam, num, no, p = m.groups()
     if p and fam in ("AP", "APR", "OA", "OM", "OG", "M", "G"):
@@ -223,6 +255,9 @@ def parse_fullahead(records):
             pname = pname[len("【パラレル】"):].strip()
         m = re.match(r"^([A-Za-z]+[0-9]*M?-[0-9★]+P?)\s*(.*)$", pname)
         if not m:
+            _record_unparsed(
+                "fullahead no-code: "
+                + r["PRODUCT_NAME"]["value"][:160])
             continue
         raw_code, rest = m.group(1), m.group(2)
         code, parallel = split_code(raw_code)
@@ -260,6 +295,8 @@ def parse_golden(products):
                 tags[k.strip()] = v.strip()
         raw_code = tags.get("品番")
         if not raw_code:
+            _record_unparsed(
+                "golden no-code: " + str(p.get("title", ""))[:160])
             continue
         code, parallel = split_code(raw_code)
         special = tags.get("特別カード種別", "")
@@ -321,6 +358,8 @@ def parse_surugaya_product(page_html, gn):
     m = re.search(r"([A-Za-z]+[0-9]*-[0-9★]+P?)\[([^\]]*)\]：(.+?)[（(]",
                   title)
     if not m:
+        _record_unparsed("surugaya no-code gn=%s title=%s"
+                         % (gn, title[:160]))
         return None
     raw_code, rar_raw, name = m.group(1), m.group(2), m.group(3)
     code, parallel = split_code(raw_code)
@@ -608,9 +647,11 @@ def collect_all(today, conn):
                     stored[src] += 1
     conn.commit()
     record_run(conn, today, "fullahead_buy", fetched["fullahead_buy"],
-               stored["fullahead_buy"], "rows=%d" % len(fa_rows))
+               stored["fullahead_buy"],
+               "records=%d rows=%d" % (len(recs), len(fa_rows)))
     record_run(conn, today, "golden", fetched["golden"],
-               stored["golden"], "")
+               stored["golden"],
+               "rows=%d" % len(source_rows.get("golden", [])))
     print("master: %d cards" % len(cards), flush=True)
     return cards
 
@@ -1401,6 +1442,7 @@ def main():
             selfhost_all(conn, today)
         except Exception as e:
             print("selfhost: FAILED %s" % e, file=sys.stderr)
+    _flush_unparsed(conn, today)
     conn.close()
     return 1 if failed else 0
 
