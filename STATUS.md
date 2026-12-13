@@ -295,3 +295,11 @@
 - カード詳細ページに関連カード（同キャラ名／同カード名／同型番系／名前包含／同弾・同レアリティ近傍、最大8件）を表示。リンク先は公開カードのみ。
 - ローカル検証：カード 817/818 ページに関連カード表示、関連リンク 6,471 本（リンク先 817 ページ）、生成器リンクガード切れ0。
 - 着手前にローカル生成器がリモートHEADと完全一致を確認済み。
+
+## 画像全件自前化 selfhost_all（2026-12-13）
+- 背景実測（本番トップ、2026-12-13）：画像44件中外部43件（fullahead-buy.com 30／cdn.shopify.com 6／tshop.r10s.jp 7）、ローカルはヘッダーのみ。カード画像は全件外部参照だった。
+- 方式：ラブカ・ホロカ・アイカツ（2026-12-12）の selfhost_all を collect.py へ横展開。旧 selfhost_images（死んだ画像のみ）は残置し、main の selfhost ステップを selfhost_all に切替。同定は複合キー（code＝シリーズ|型番|レアリティ|パラレル|バリアント を slug 化、型番単独禁止）。取得元は商品行と紐付いてDBに保存されたURLのみ（型番からのURL推測はしない）。同一URL別名義共有・同一画像ハッシュ別名義・汎用／プレースホルダ／SOLD OUTスタンプは除外して未取得に倒す。WebP q88・解像度維持（巨大原画のみ長辺1200px上限）。取得は curl＋最大3回リトライ（フルアヘッドは urllib で IncompleteRead が頻発する実測のため）。
+- 生成器：assets/card-img の .webp 生ファイル複写に対応（従来は .jpg.b64 のみ）。全カード画像の alt を「名前 型番 レアリティ（パラレル／バリアント） カード画像」に統一（サーバー描画・カード一覧JS・マイリストJS、clientData に parallel/variant 追加）。
+- ローカル検証（2026-12-13）：selfhost_all targets=818 kept=0 saved=818 unresolved=0 dup_hash=0 shared_bad=0（未取得0件）。WebP 818件・合計約41MB・平均49KB・最大88KB、寸法は原画どおり（275×400等）。生成880ページ、カード画像の外部参照0件（残る外部7件は楽天グッズ画像でカード画像ではない）、alt空欄0、リンク切れ0、品質／ヒーローガード異常0、verify_mylist.mjs ALL PASS。生成物 site-build/dist は検証後削除。ローカル取得済みWebPとDB更新は手元に保持（バイナリのため connector push はせず、Actions が再取得して commit する設計）。
+- Actions前提：daily.yml は Pillow 導入済み・collect.py all 実行・Export SQL dump ステップで git add -A するため、selfhost_all が保存した assets/card-img/*.webp と更新後 kansoku.sql の両方が commit される（加えて selfhost_all 自身も Actions 上で assets を commit/push する）。1回上限1600件に対し対象818件のため、dispatch 1回で全件自前化が完了する見込み。
+- 本番反映は親の dispatch 待ち（push 時点では本番はまだ外部参照）。

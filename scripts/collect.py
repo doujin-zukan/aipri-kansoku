@@ -1058,6 +1058,308 @@ def selfhost_images(conn, today):
     return stats["saved"]
 
 
+# ---------- 画像の全件自前配信 (selfhost_all, 2026-12-13) ----------
+# ラブカ・ホロカ・アイカツ (2026-12-12) と同方式を横展開する。
+# リモート画像を全件、自前サーバー配信へ切り替える。
+# - 同定は複合キー: 型番単独では扱わない。保存ファイル名 slug は
+#   シリーズ|型番|レアリティ|パラレル|バリアント を含み、同一URL・同一画像ハッシュを別名義
+#   (名前・レアリティ・パラレル・バリアント違い) が共有する場合は
+#   混線の疑いとして載せず未取得に倒す。汎用画像・プレースホルダ・
+#   SOLD OUTスタンプも除外する。
+# - 取得元URLは収集時に商品行 (商品名+型番+レアリティ等) と紐付けて
+#   DBへ保存されたものを第一候補とする。取得元商品名とカード名が
+#   一致しない疑いのある画像は使わない (上記共有・重複ハッシュ検査)。
+# - 解像度は落とさない。WebP quality=88 で圧縮のみ行う
+#   (巨大原画のみ長辺1200px上限。原画がWebPで十分小さい場合は
+#   原画バイト列をそのまま使う)。
+# - 保存は assets/card-img/<slug>.webp (バイナリ)。生成器が dist へ複写。
+#   既存の <slug>.jpg.b64 自前画像はそのまま維持する。
+# - 取得できないものは image_url を変えず未取得として件数・コードを
+#   記録する (壊れたURLや他カード画像で埋めない)。
+# - GitHub Actions では保存した画像をその場で commit/push する
+#   (ワークフローの git add 対象外でも翌日消えないため。
+#   失敗しても収集・生成・デプロイは止めない)。
+# - 取得は curl (fetch_bytes) で行う。フルアヘッド等は urllib だと
+#   IncompleteRead が頻発するため (2026-12-13 実測)。
+
+SELFHOST_KIND = "aipri"
+_CARD_IMG_DIR_ALL = os.path.join(BASE, "assets", "card-img")
+_GENERIC_MARKERS = ("coming-soon", "coming_soon", "noimage", "no-image",
+                    "no_image", "placeholder", "llocg0000")
+_SLUG_WORDS = (("プレミアム", "premium"), ("金サイン", "gold-sign"),
+               ("ピンクサイン", "pink-sign"), ("青サイン", "blue-sign"),
+               ("サイン", "sign"), ("パラレル", "parallel"),
+               ("★", "star"), ("・", "-"))
+
+
+def _slug_all(text):
+    s = str(text or "")
+    for jp, en in _SLUG_WORDS:
+        s = s.replace(jp, en)
+    s = re.sub(r"[^a-z0-9-]", "_", s.lower())
+    s = re.sub(r"_+", "_", s)
+    return s.strip("_-")
+
+
+def _selfhost_slug(row):
+    code, name, rarity, series, card_code, parallel, variant, url = row
+    if SELFHOST_KIND == "aipri":
+        # code 自体が「シリーズ|型番|レアリティ|パラレル|バリアント」
+        return _slug_all(code)
+    # シャドバ: code=型番 (衝突なし実測済み) にレアリティを足して
+    # 複合キー化する (例 bp01-003-lg / bp01-003-gr-premium)
+    parts = [code]
+    if rarity and rarity != "-":
+        parts.append(rarity)
+    if parallel:
+        parts.append("parallel")
+    if variant:
+        parts.append(variant)
+    return _slug_all("-".join(parts))
+
+
+def _ensure_pillow():
+    try:
+        from PIL import Image  # noqa: F401
+        return True
+    except ImportError:
+        pass
+    import subprocess
+    try:
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet",
+                        "pillow"], timeout=300, check=True)
+        from PIL import Image  # noqa: F401
+        return True
+    except Exception as e:
+        print("selfhost_all: Pillow unavailable (%s), skipped" % e,
+              file=sys.stderr)
+        return False
+
+
+def _selfhost_candidates(row):
+    """row=(code,name,rarity,series,card_code,parallel,variant,url)。"""
+    code, name, rarity, series, card_code, parallel, variant, url = row
+    cands = []
+    if SELFHOST_KIND == "shadoba":
+        if url and "price-base.com" in url:
+            cands.append(pb_full_image_url(url))
+        if url:
+            cands.append(url)
+        # DBのURLで取れない場合のみ公式画像を候補にする。型番は
+        # レアリティ接尾辞 (SP/SL等) を含み全件で衝突が無いことを
+        # 実測済みで、保存名は型番+レアリティの複合 slug にする。
+        cands += official_image_candidates(card_code or code)
+    else:  # aipri: 商品行と紐付いたDBのURLのみ (型番からの推測なし)
+        if url:
+            cands.append(url)
+    out = []
+    for u in cands:
+        if not u or u in out or not u.startswith("http"):
+            continue
+        low = u.lower()
+        if any(m in low for m in _GENERIC_MARKERS):
+            continue
+        if "534f4c44204f5554" in low:  # SOLD OUT スタンプ入り
+            continue
+        out.append(u)
+    return out
+
+
+def _fetch_encode(task):
+    """1件取得+圧縮。(row, status, payload) を返す。"""
+    row, cands = task
+    import hashlib
+    import io
+    last_status = None
+    for cand in cands:
+        data = None
+        for attempt in range(3):
+            status, got = fetch_bytes(cand)
+            last_status = status
+            if status == 200 and got:
+                data = got
+                break
+        if data is None:
+            continue
+        try:
+            from PIL import Image
+            im = Image.open(io.BytesIO(data))
+            im.load()
+        except Exception:
+            last_status = "not-image"
+            continue
+        w, h = im.size
+        if w < 150 or h < 150 or not (0.45 <= w / h <= 2.2):
+            last_status = "bad-size %dx%d" % (w, h)
+            continue
+        digest = hashlib.sha256(data).hexdigest()
+        if im.format == "WEBP" and len(data) <= 130000:
+            return row, "ok", {"ext": "webp", "data": data, "w": w,
+                               "h": h, "src": cand, "sha": digest,
+                               "orig_bytes": len(data)}
+        rgb = im.convert("RGB")
+        if max(rgb.size) > 1200:
+            r = 1200 / max(rgb.size)
+            rgb = rgb.resize((int(rgb.width * r), int(rgb.height * r)),
+                             Image.LANCZOS)
+        buf = io.BytesIO()
+        rgb.save(buf, "WEBP", quality=88, method=4)
+        return row, "ok", {"ext": "webp", "data": buf.getvalue(),
+                           "w": w, "h": h, "src": cand, "sha": digest,
+                           "orig_bytes": len(data)}
+    return row, "unresolved", {"last": last_status, "cands": cands}
+
+
+def _git_commit_assets():
+    """Actions 上で assets/card-img の新規画像を commit/push する。"""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    if os.environ.get("SELFHOST_NO_GIT_COMMIT"):
+        return
+    import subprocess
+
+    def run(*a):
+        return subprocess.run(a, cwd=BASE, capture_output=True,
+                              text=True, timeout=1800)
+    try:
+        run("git", "config", "user.name", "github-actions[bot]")
+        run("git", "config", "user.email",
+            "41898282+github-actions[bot]@users.noreply.github.com")
+        run("git", "add", "assets/card-img")
+        if run("git", "diff", "--cached", "--quiet").returncode == 0:
+            return
+        r = run("git", "commit", "-m", "selfhost card images (auto)")
+        if r.returncode != 0:
+            print("selfhost_all: git commit failed: %s"
+                  % (r.stdout + r.stderr)[-500:], file=sys.stderr)
+            return
+        run("git", "pull", "--rebase", "origin", "main")
+        r = run("git", "push", "origin", "HEAD:main")
+        print("selfhost_all: git push assets rc=%d" % r.returncode,
+              flush=True)
+        if r.returncode != 0:
+            print((r.stdout + r.stderr)[-500:], file=sys.stderr)
+    except Exception as e:
+        print("selfhost_all: git commit/push failed (%s)" % e,
+              file=sys.stderr)
+
+
+def selfhost_all(conn, today, limit=None):
+    if not _ensure_pillow():
+        return 0
+    if limit is None:
+        limit = int(os.environ.get("SELFHOST_LIMIT") or 0) or None
+    if not limit and os.environ.get("GITHUB_ACTIONS") == "true":
+        # 初回一括で日次ジョブをタイムアウトさせないための上限。
+        # 残りは翌日以降の実行で続きから取得する (取得済みは kept)。
+        limit = 1600
+    workers = int(os.environ.get("SELFHOST_WORKERS") or 6)
+    rows = conn.execute(
+        "SELECT code, name, rarity, series, card_code, parallel,"
+        " variant, image_url FROM cards ORDER BY"
+        " (SELECT MAX(price) FROM prices WHERE prices.code = cards.code)"
+        " DESC").fetchall()
+    # 同一URLを別名義で共有するものは混線疑いとして除外
+    by_url = {}
+    for r in rows:
+        if r[7] and r[7].startswith("http"):
+            by_url.setdefault(r[7], set()).add(
+                (r[1], r[2], r[5], r[6]))
+    shared_bad = {u for u, s in by_url.items() if len(s) > 1}
+    tasks = []
+    kept = 0
+    skipped_shared = 0
+    for r in rows:
+        code, name, rarity, series, card_code, parallel, variant, url = r
+        if url and url.startswith("/assets/"):
+            fn = os.path.join(_CARD_IMG_DIR_ALL,
+                              url.rsplit("/", 1)[-1])
+            if os.path.exists(fn) or os.path.exists(fn + ".b64"):
+                kept += 1
+                continue
+            r = (code, name, rarity, series, card_code, parallel,
+                 variant, None)
+        elif url in shared_bad:
+            print("selfhost_all: shared-url skipped %s %s %s"
+                  % (code, name, url), file=sys.stderr)
+            skipped_shared += 1
+            continue
+        cands = _selfhost_candidates(r)
+        if not cands:
+            continue
+        tasks.append((r, cands))
+    if limit:
+        tasks = tasks[:limit]
+    print("selfhost_all: targets=%d kept=%d shared_bad=%d"
+          % (len(tasks), kept, len(shared_bad)), flush=True)
+    os.makedirs(_CARD_IMG_DIR_ALL, exist_ok=True)
+    saved = unresolved = dup_hash = 0
+    seen_hash = {}
+    unresolved_list = []
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    done = 0
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = [ex.submit(_fetch_encode, t) for t in tasks]
+        for fut in as_completed(futs):
+            row, status, payload = fut.result()
+            code, name, rarity = row[0], row[1], row[2]
+            ident = (row[1], row[2], row[5], row[6])
+            done += 1
+            if status != "ok":
+                unresolved += 1
+                unresolved_list.append((code, name, rarity,
+                                        payload.get("last")))
+                continue
+            prev = seen_hash.get(payload["sha"])
+            if prev and prev != ident:
+                dup_hash += 1
+                unresolved += 1
+                unresolved_list.append(
+                    (code, name, rarity, "dup-hash with %s" % (prev,)))
+                continue
+            seen_hash[payload["sha"]] = ident
+            slug = _selfhost_slug(row)
+            path = os.path.join(_CARD_IMG_DIR_ALL,
+                                slug + "." + payload["ext"])
+            with open(path, "wb") as f:
+                f.write(payload["data"])
+            conn.execute(
+                "UPDATE cards SET image_url = ? WHERE code = ?",
+                ("/assets/card-img/%s.%s" % (slug, payload["ext"]),
+                 code))
+            saved += 1
+            if saved % 100 == 0:
+                conn.commit()
+            if done % 500 == 0:
+                print("selfhost_all: progress %d/%d saved=%d"
+                      " unresolved=%d"
+                      % (done, len(tasks), saved, unresolved),
+                      flush=True)
+    conn.commit()
+    for code, name, rarity, why in unresolved_list[:50]:
+        print("selfhost_all: unresolved %s %s %s (%s)"
+              % (code, name, rarity, why), file=sys.stderr)
+    note = ("saved=%d kept=%d unresolved=%d dup_hash=%d shared_bad=%d"
+            " skipped_shared=%d"
+            % (saved, kept, unresolved, dup_hash, len(shared_bad),
+               skipped_shared))
+    try:
+        conn.execute(
+            """INSERT INTO runs (date, source, fetched, stored, note)
+               VALUES (?, 'selfhost_all', ?, ?, ?)
+               ON CONFLICT(date, source) DO UPDATE SET
+                 fetched = excluded.fetched,
+                 stored = excluded.stored, note = excluded.note""",
+            (today, len(tasks), saved, note))
+        conn.commit()
+    except Exception:
+        pass
+    print("selfhost_all: " + note, flush=True)
+    if saved:
+        _git_commit_assets()
+    return saved
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("source",
@@ -1096,7 +1398,7 @@ def main():
             print("furima: FAILED %s" % e, file=sys.stderr)
     if args.source in ("all", "selfhost"):
         try:
-            selfhost_images(conn, today)
+            selfhost_all(conn, today)
         except Exception as e:
             print("selfhost: FAILED %s" % e, file=sys.stderr)
     conn.close()
