@@ -1008,7 +1008,7 @@ ${extraHead}${ADSENSE_CODE ? ADSENSE_CODE + "\n" : ""}</head>
 ${adSlotDiv("top")}${bodyWithMidAd(body)}
 ${adSlotDiv("bottom")}</main>
 <footer><div class="inner">
-${p === "/" ? `<section style="margin:8px 0 4px;text-align:left"><h2 style="font-size:22px;font-weight:700;color:#1c1917;margin:0 0 10px">運営者のブログ</h2><p style="margin:0 0 8px"><a href="https://kurousagi-investor.com/" style="font-size:20px;color:#1a73e8;text-decoration:none">黒うさぎの秘密のアトリエ</a></p><p style="font-size:16px;color:#6b7280;line-height:1.6;margin:0">資産6,000万円を突破したセミリタイア投資家の記録。ヒルトン宿泊記、トレカ投資、子育てについても書いています。</p></section>` : ""}
+${p === "/" ? `<section style="margin:8px 0 4px;text-align:left"><h2 style="font-size:22px;font-weight:700;color:#1c1917;margin:0 0 10px">運営者のブログ</h2><p style="margin:0 0 8px"><a href="https://kurousagi-investor.com/" style="font-size:20px;color:#1a73e8;text-decoration:none">黒うさぎの秘密のアトリエ</a></p><p style="font-size:16px;color:#6b7280;line-height:1.6;margin:0">資産6,000万円を突破した黒うさぎさんの記録。ヒルトン宿泊記、トレカ投資、子育てなどセミリタイア生活のリアルを書いています。</p></section>` : ""}
 </div></footer>
 <nav class="bottom-nav">${nav.bottom}</nav>
 <script src="/assets/app.js?v=${APP_V}"></script>
