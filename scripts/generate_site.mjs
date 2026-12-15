@@ -35,23 +35,11 @@ const ADSENSE_CODE = adsenseEnv("ADSENSE_CODE", "") || (() => {
 const ADSENSE_SLOT_HTML =
   adsenseEnv("ADSENSE_SLOT_HTML", DEFAULT_ADSENSE_SLOT_HTML);
 
-// 広告枠3枠化（2026-12-11 社長指示）: main冒頭に加え、コンテンツ中盤と
-// ページ下部にも同じユニットを置く。追従型は使わない（ページ内固定枠のみ）。
+// 手動広告は1ページ1枠（2026-12-15 社長指示）: main冒頭のみ。自動広告は維持。
 function adSlotDiv(pos) {
   if (!ADSENSE_SLOT_HTML) return "";
   const html = ADSENSE_SLOT_HTML.replace(/<!--[^>]*-->/, `<!-- observatory-${pos} -->`);
   return `<div class="ad-slot ad-slot-${pos}">${html}</div>\n`;
-}
-function bodyWithMidAd(body) {
-  if (!ADSENSE_SLOT_HTML) return body;
-  const idx = [...body.matchAll(/<h2[\s>]/g)].map((m) => m.index);
-  if (idx.length < 2) return body;
-  const target = body.length * 0.45;
-  let pick = idx[1];
-  for (const i of idx.slice(1)) {
-    if (Math.abs(i - target) < Math.abs(pick - target)) pick = i;
-  }
-  return body.slice(0, pick) + adSlotDiv("mid") + body.slice(pick);
 }
 
 
@@ -1005,8 +993,8 @@ ${extraHead}${ADSENSE_CODE ? ADSENSE_CODE + "\n" : ""}</head>
 <nav class="main" id="main-nav">${nav.main}</nav>
 </div></header>
 <main>
-${adSlotDiv("top")}${bodyWithMidAd(body)}
-${adSlotDiv("bottom")}</main>
+${adSlotDiv("top")}${body}
+</main>
 <footer><div class="inner">
 ${p === "/" ? `<section style="margin:8px 0 4px;text-align:left"><h2 style="font-size:22px;font-weight:700;color:#1c1917;margin:0 0 10px">運営者のブログ</h2><p style="margin:0 0 8px"><a href="https://kurousagi-investor.com/" style="font-size:20px;color:#1a73e8;text-decoration:none">黒うさぎの秘密のアトリエ</a></p><p style="font-size:16px;color:#6b7280;line-height:1.6;margin:0">31歳で資産6,000万円を突破したとある投資家のブログ。海外旅行、トレカ投資、子育てなどセミリタイア生活のリアルを記録しています</p></section>` : ""}
 </div></footer>
