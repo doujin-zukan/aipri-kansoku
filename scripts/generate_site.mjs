@@ -1990,7 +1990,8 @@ for (const [dir, target, label] of [["card","/all-card/","カード一覧"], ["s
 <meta http-equiv="refresh" content="0; url=${target}">
 </head><body><p><a href="${target}">${label}へ移動します</a></p></body></html>`);
 }
-writePage(".htaccess", "ErrorDocument 404 /404.html\n" +
+writePage(".htaccess", "RewriteEngine Off\n" +
+  "ErrorDocument 404 /404.html\n" +
   "RedirectMatch 301 ^/card/?$ /all-card/\n" +
   "RedirectMatch 301 ^/search/?$ /all-card/\n" +
   "<IfModule mod_headers.c>\n" +
