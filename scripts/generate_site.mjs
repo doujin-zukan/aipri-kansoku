@@ -1748,6 +1748,48 @@ ${[...c.hist.golden].reverse().map((h) =>
 }
 
 // ---------- ランキング ----------
+// 検索意図FAQ（2026-12-16、観測所アクセス施策）：「一番高いカードは？」
+// 「買取価格はどこで確認できる？」等の検索に、実データ（ランキング
+// 1位のカード名・価格・出典・記録日）で答えるFAQをページ下部に置き、
+// FAQPage JSON-LDをheadへ出す。冒頭の直接回答ボックスは社長却下済み
+// のため、装飾なしの見出し＋段落で下部に控えめに置く。価格が正の
+// 記録が無い場合はFAQ自体を出さない（¥0・価格なしを答えにしない）。
+function rankingFaq() {
+  const top = byBaseDesc.find((c) => c.basePrice > 0);
+  if (!top) return { html: "", head: "" };
+  const topSrc = top.buyFa?.price > 0
+    ? { label: "フルアヘッド買取価格", date: top.buyFa.date }
+    : { label: "ゴールデンホビー買取価格", date: top.buyGh.date };
+  const faqs = [{
+    q: "アイプリカードで一番高いカードは？",
+    a: `基準価格（買取価格）で最も高いのは「${top.name}（${top.card_code}）」で、${yen(top.basePrice)}（${topSrc.label}・${topSrc.date}記録）です。高額ランキングの上位はこのページの「基準価格（買取価格）」表で確認できます。`,
+    card: top,
+  }, {
+    q: "アイプリカードの買取価格はどこで確認できますか？",
+    a: "このページのランキング表と各カードの詳細ページで、フルアヘッドとゴールデンホビーの2店舗の買取価格を記録日つきで確認できます。価格は毎日記録し、変化した日だけ新しい記録を追加しています。",
+  }];
+  const topFurima = [...pubs]
+    .filter((c) => c.furima?.price > 0 && c.fstat?.count > 0)
+    .sort((a, b) => b.furima.price - a.furima.price)[0];
+  if (topFurima) faqs.push({
+    q: "フリマ相場で一番高いアイプリカードは？",
+    a: `Yahoo!フリマ相場（出品価格の中央値）で最も高いのは「${topFurima.name}（${topFurima.card_code}）」で、${yen(topFurima.furima.price)}（${topFurima.furima.date}記録・出品${topFurima.fstat.count}件）です。`,
+    card: topFurima,
+  });
+  const html = `\n<h2>よくある質問</h2>\n` + faqs.map((f) =>
+    `<h3>${esc(f.q)}</h3>\n<p>${esc(f.a)}${f.card
+      ? ` <a href="/card/${slug(f.card.code)}/">${esc(f.card.name)}の価格推移を見る</a>` : ""}</p>`).join("\n");
+  const ld = {
+    "@context": "https://schema.org", "@type": "FAQPage",
+    mainEntity: faqs.map((f) => ({
+      "@type": "Question", name: f.q,
+      acceptedAnswer: { "@type": "Answer", text: f.a },
+    })),
+  };
+  const head = `<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, "\\u003c")}</script>\n`;
+  return { html, head };
+}
+const rankingFaqData = rankingFaq();
 page("ranking/index.html", "/ranking/", "アイプリカードで一番高いカード｜高額ランキング・買取価格・相場",
 "アイプリカードで一番高いカードは？買取価格・フリマ相場の高額ランキング。値段の高い順に毎日記録。",
 `<h1>高額ランキング</h1>
@@ -1765,7 +1807,7 @@ ${byBuyFaDesc.filter((c) => c.buyFa).slice(0, 100).map((c, i) =>
 <table><tr><th>順位</th><th>カード</th><th>レアリティ</th><th>買取価格</th><th>判定</th></tr>
 ${byBuyGhDesc.filter((c) => c.buyGh).slice(0, 100).map((c, i) =>
 `<tr><td><span class="rank-badge${i < 3 ? " r" + (i + 1) : ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.card_code)}</div></td><td>${esc(c.rarity || "—")}</td><td><b>${yen(c.buyGh.price)}</b></td><td>${judgeBadge(c.judge)}</td></tr>`).join("")}
-</table>`);
+</table>${rankingFaqData.html}`, { extraHead: rankingFaqData.head });
 
 // ---------- シリーズ・レアリティの一覧ハブ ----------
 // /series/ と /rarity/ に index が無いとサーバが403を返し、ハブURLが死ぬため一覧ページを置く（2026-12-07 SEO診断）。
