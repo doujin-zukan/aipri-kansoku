@@ -35,11 +35,41 @@ const ADSENSE_CODE = adsenseEnv("ADSENSE_CODE", "") || (() => {
 const ADSENSE_SLOT_HTML =
   adsenseEnv("ADSENSE_SLOT_HTML", DEFAULT_ADSENSE_SLOT_HTML);
 
-// 手動広告は1ページ1枠（2026-12-15 社長指示）: main冒頭のみ。自動広告は維持。
+// 手動広告は1ページ4枠（2026-12-17 社長指示）: top＋mid1/mid2＋bottom。自動広告は維持。
 function adSlotDiv(pos) {
   if (!ADSENSE_SLOT_HTML) return "";
   const html = ADSENSE_SLOT_HTML.replace(/<!--[^>]*-->/, `<!-- observatory-${pos} -->`);
   return `<div class="ad-slot ad-slot-${pos}">${html}</div>\n`;
+}
+
+// 手動広告4枠（2026-12-17 社長指示「観測所も本家並みに」）:
+// main冒頭(top)＋本文中盤2枠(mid1/mid2)＋main末尾(bottom)。
+// 中盤はscript外のセクション/表/リストの閉じタグ直後に入れる
+// （script内文字列の見出しに当てない。2026-12-13比較ページバグの教訓）。
+function withMidAds(body) {
+  if (!ADSENSE_SLOT_HTML || body.length < 1800) return body;
+  const scriptRanges = [];
+  for (const m of body.matchAll(/<script[\s>][\s\S]*?<\/script>/g))
+    scriptRanges.push([m.index, m.index + m[0].length]);
+  const inScript = (i) => scriptRanges.some(([a, b]) => i >= a && i < b);
+  const bounds = [];
+  for (const m of body.matchAll(/<\/(?:section|table|ul|details)>|<h2[\s>]|<details[\s>]/g)) {
+    const pos = m[0].startsWith("</") ? m.index + m[0].length : m.index;
+    if (!inScript(m.index) && pos > body.length * 0.15 &&
+        pos < body.length * 0.9) bounds.push(pos);
+  }
+  if (!bounds.length) return body;
+  const pick = (frac) => bounds.reduce((best, b) =>
+    Math.abs(b - body.length * frac) < Math.abs(best - body.length * frac)
+      ? b : best, bounds[0]);
+  const spots = [...new Set([pick(0.38), pick(0.68)])]
+    .filter((s) => s > 0).sort((a, b) => b - a);
+  let out = body;
+  spots.forEach((s, i) => {
+    out = out.slice(0, s) + "\n" +
+      adSlotDiv(spots.length === 2 && i === 0 ? "mid2" : "mid1") + out.slice(s);
+  });
+  return out;
 }
 
 
@@ -993,7 +1023,7 @@ ${extraHead}${ADSENSE_CODE ? ADSENSE_CODE + "\n" : ""}</head>
 <nav class="main" id="main-nav">${nav.main}</nav>
 </div></header>
 <main>
-${adSlotDiv("top")}${body}
+${adSlotDiv("top")}${withMidAds(body)}${adSlotDiv("bottom")}
 </main>
 <footer><div class="inner">
 ${p === "/" ? `<section style="margin:8px 0 4px;text-align:left"><h2 style="font-size:22px;font-weight:700;color:#1c1917;margin:0 0 10px">運営者のブログ</h2><p style="margin:0 0 8px"><a href="https://kurousagi-investor.com/" style="font-size:20px;color:#1a73e8;text-decoration:none">黒うさぎの秘密のアトリエ</a></p><p style="font-size:16px;color:#6b7280;line-height:1.6;margin:0">31歳で資産6,000万円を突破したとある投資家のブログ。海外旅行、トレカ投資、子育てなどセミリタイア生活のリアルを記録しています</p></section>` : ""}
