@@ -117,6 +117,41 @@ def _flush_unparsed(conn, today):
         pass
 
 
+# 同一型番・同一レアリティのバリアント衝突の記録（PDCA 2026-12-17、
+# ホロカ博衣こより hBP04-012-SR イラスト違い上書きの横展開）。
+# アイプリの同定キーはシリーズ|型番|レアリティ|パラレル|サイン種別
+# まで含むが名前は含まない。同一源の中で同じキーに名前・商品IDの
+# 違う行が来たら、別バリアント（イラスト違い・再録等）が1件に
+# 潰れている疑いとして集計し、stderr 警告＋runs(source='collision')
+# に残す。源間では名前表記が系統的に違う（ゴールデンはキャラ名
+# 括弧を省略する）ため、源間の名前差は衝突として扱わない。
+# 2026-12-17 実測: フルアヘッド757行・ゴールデン484行とも
+# 同一キー重複0件で、現時点で潰れは無い（予防ガード）。
+COLLISIONS = []
+
+
+def _record_collision(item):
+    item = str(item).strip()
+    if item and item not in COLLISIONS:
+        COLLISIONS.append(item)
+
+
+def _flush_collisions(conn, today):
+    if not COLLISIONS:
+        return
+    note = "key collision: " + " / ".join(COLLISIONS[:20])
+    print("WARNING " + note, file=sys.stderr)
+    try:
+        conn.execute(
+            """INSERT OR REPLACE INTO runs
+               (date, source, fetched, stored, note)
+               VALUES (?, 'collision', ?, 0, ?)""",
+            (today, len(COLLISIONS), note[:2000]))
+        conn.commit()
+    except Exception:
+        pass
+
+
 SERIES_FAMILY = {
     "AP": ("ap", "ひみつのアイプリ"),
     "APR": ("apr", "ひみつのアイプリ リング"),
@@ -452,24 +487,30 @@ def resolve_master(source_rows):
     """
     cards = {}
     prices = {}
+    seen = {}  # (source, key) -> 最初に見た行（衝突検出用）
 
-    def add(row, price_map):
+    def add(row, price_map, source=""):
         series = row["series"]
         key = make_key(series, row["card_code"], row.get("rarity"),
                        row["parallel"], row.get("variant", ""))
         if key not in cards:
             # レアリティ空違いの既存キーがあればそちらへ寄せる
-            alt = None
+            alts = []
             for k in cards:
                 p = k.split("|")
                 if (p[0] == series and p[1] == row["card_code"]
                         and p[3] == ("P" if row["parallel"] else "")
                         and p[4] == row.get("variant", "")
                         and (p[2] == "" or not row.get("rarity"))):
-                    alt = k
-                    break
-            if alt:
-                key = alt
+                    alts.append(k)
+            if len(alts) > 1:
+                # レアリティ違いの候補が複数あるのに空レアリティ行を
+                # 先頭へ寄せると、別レアリティのバリアントを潰す恐れ
+                _record_collision(
+                    "%s %s rarity-empty merge candidates=%s name=%s"
+                    % (source, key, ",".join(alts), row["name"]))
+            if alts:
+                key = alts[0]
         if key not in cards:
             cards[key] = {
                 "code": key, "name": row["name"],
@@ -495,19 +536,34 @@ def resolve_master(source_rows):
                     cards[new_key]["code"] = new_key
                     cards[new_key]["rarity"] = row["rarity"]
                     prices[new_key] = prices.pop(key)
+                    for sk in [s for s in seen if s[1] == key]:
+                        seen[(sk[0], new_key)] = seen.pop(sk)
                     key = new_key
+        # 同一源・同一キーで名前か商品IDが違う行は、別バリアントが
+        # 1件に潰れている疑い。挙動は従来どおり先勝ちのまま、
+        # 無言で捨てず衝突として記録する（分離は実例が出てから
+        # 名前・仕様マーカーをキーへ足して行う）。
+        prev = seen.get((source, key))
+        if prev is None:
+            seen[(source, key)] = row
+        elif (prev["name"] != row["name"]
+                or prev.get("origin_code") != row.get("origin_code")):
+            _record_collision(
+                "%s %s names=%s/%s origin=%s/%s"
+                % (source, key, prev["name"], row["name"],
+                   prev.get("origin_code"), row.get("origin_code")))
         for src, price in price_map.items():
             if price is not None:
                 prices[key].setdefault(src, price)
 
     # 買取表（フルアヘッド）を先に処理してマスタの土台にする
     for row in source_rows.get("fullahead_buy", []):
-        add(row, {"fullahead_buy": row["price"]})
+        add(row, {"fullahead_buy": row["price"]}, "fullahead_buy")
     for row in source_rows.get("golden", []):
-        add(row, {"golden": row["price"]})
+        add(row, {"golden": row["price"]}, "golden")
     for row in source_rows.get("surugaya", []):
         add(row, {"surugaya": row["sell"],
-                  "surugaya_buy": row["buy"]})
+                  "surugaya_buy": row["buy"]}, "surugaya")
     return cards, prices
 
 
@@ -1443,6 +1499,7 @@ def main():
         except Exception as e:
             print("selfhost: FAILED %s" % e, file=sys.stderr)
     _flush_unparsed(conn, today)
+    _flush_collisions(conn, today)
     conn.close()
     return 1 if failed else 0
 

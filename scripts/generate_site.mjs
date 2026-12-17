@@ -612,6 +612,48 @@ if (pricedUnpublished.length) {
   }
 }
 
+// バリアント衝突の生成時ガード（PDCA 2026-12-17、ホロカ博衣こより
+// hBP04-012-SR イラスト違い上書きの横展開）: 同定キー
+// （シリーズ|型番|レアリティ|パラレル|サイン種別）が同じ別
+// バリアントは収集器側で衝突記録する。生成側では、DBに残った
+// カード同士が同じURL（slug）になってページを上書きし合う形と、
+// code と各列の不整合（キー設計の崩れ）を検出する。
+// 2026-12-17 実測: ローカルDB 818件で slug 重複0・不整合0。
+const slugOwners = new Map();
+for (const c of pubs) {
+  const s = slug(c.code);
+  if (!slugOwners.has(s)) slugOwners.set(s, []);
+  slugOwners.get(s).push(c.code);
+}
+const slugDupes = [...slugOwners.entries()]
+  .filter(([, owners]) => owners.length > 1)
+  .map(([s, owners]) => `${s}: ${owners.join(", ")}`);
+const codeMismatch = cards.filter((c) => {
+  const expect = [c.series, c.card_code, c.rarity || "",
+    c.parallel ? "P" : "", c.variant || ""].join("|");
+  return c.code !== expect;
+}).map((c) => c.code);
+console.log(`[品質ガード] slug重複（ページ上書き）: ${slugDupes.length} 件 / code列不整合: ${codeMismatch.length} 件`);
+if (slugDupes.length || codeMismatch.length) {
+  const lines = [];
+  if (slugDupes.length)
+    lines.push(`slug重複 ${slugDupes.length} 件: ` + slugDupes.join(" / "));
+  if (codeMismatch.length)
+    lines.push(`code列不整合 ${codeMismatch.length} 件: ` +
+      codeMismatch.join(", "));
+  for (const l of lines) {
+    console.log(`::warning::[品質ガード] ${l}`);
+    console.warn(`⚠⚠⚠ [品質ガード] ${l}`);
+  }
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try {
+      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+        `\n### ⚠ 品質ガード警告\n` +
+        lines.map((l) => `- ${l}`).join("\n") + "\n");
+    } catch { /* サマリー書き込み失敗はビルドを止めない */ }
+  }
+}
+
 const seriesGroups = new Map();
 for (const c of pubs) {
   if (!seriesGroups.has(c.series)) seriesGroups.set(c.series, []);
