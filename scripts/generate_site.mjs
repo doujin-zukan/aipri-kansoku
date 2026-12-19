@@ -1897,8 +1897,8 @@ page("rarity/index.html", "/rarity/", "アイプリカード レアリティ別�
 for (const p of seriesList) {
 const members = [...p.members].sort((a, b) =>
 (b.basePrice ?? 0) - (a.basePrice ?? 0));
-page(`series/${p.key}/index.html`, `/series/${p.key}/`, p.name,
-`${p.name}のカードの買取価格と価格推移。${members.length}種収録。`,
+page(`series/${p.key}/index.html`, `/series/${p.key}/`, `${p.name}｜アイプリカードの値段・買取価格一覧`,
+`${p.name}のアイプリカード${members.length}種の値段一覧。買取価格・フリマ相場を高い順に毎日記録。一番高いカードと価格推移も掲載。`,
 `<h1>${esc(p.name)}</h1>
 <p class="muted">${members.length}種収録。価格の高い順。</p>
 <div class="cards">${members.map((c, i) => cardHtml(c, i + 1)).join("")}</div>`);
@@ -1908,8 +1908,8 @@ const members = [...members0].sort((a, b) =>
 (b.basePrice ?? 0) - (a.basePrice ?? 0));
 const rslug = raritySlug(r);
 page(`rarity/${rslug}/index.html`, `/rarity/${rslug}/`,
-`レアリティ ${r}`,
-`アイプリカード ${r} の買取価格と価格推移。${members.length}種収録。`,
+`アイプリカード ${r} レアリティ｜値段・買取価格一覧`,
+`アイプリカードのレアリティ${r}全${members.length}種の値段一覧。買取価格・フリマ相場を高い順に毎日記録。一番高い${r}カードも掲載。`,
 `<h1>レアリティ ${esc(r)}</h1>
 <p class="muted">${members.length}種収録。価格の高い順。</p>
 <div class="cards">${members.map((c, i) => cardHtml(c, i + 1)).join("")}</div>`);
