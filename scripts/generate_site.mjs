@@ -1075,6 +1075,15 @@ const ICON_SRC_TEXT = fs.existsSync(ICON_DIR_V)
       .map((f) => fs.readFileSync(path.join(ICON_DIR_V, f), "utf8")).join("")
   : "";
 const ICON_V = assetVer(ICON_SRC_TEXT);
+// ヘッダー画像も内容ハッシュで版数を付ける（2026-12-21）。
+// 同一URLのまま画像を差し替えると、max-age=604800（7日）の
+// ブラウザキャッシュが旧画像を持ち続け、差し替えが端末に届かない
+// （ホロカ新ヘッダーが2日経っても社長スマホで旧版表示だった）。
+const HEADER_SRC_TEXT = ["header.webp.b64", "header-800.webp.b64",
+  "header-1200.webp.b64", "header-1600.webp.b64"]
+  .map((f) => { const fp = path.join(BASE, "assets", f);
+    return fs.existsSync(fp) ? fs.readFileSync(fp, "utf8") : ""; }).join("");
+const HEADER_V = assetVer(HEADER_SRC_TEXT);
 
 function layout({ title, desc, path: p, body, active = "",
                   extraHead = "", topPage = false }) {
@@ -1098,7 +1107,7 @@ function layout({ title, desc, path: p, body, active = "",
 <meta property="og:site_name" content="${SITE}">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"${SITE}","url":"${ORIGIN}/"}</script>
 <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin>
-<link rel="preload" as="image" href="/assets/header.webp" imagesrcset="/assets/header-800.webp 800w, /assets/header-1200.webp 1200w, /assets/header-1600.webp 1600w, /assets/header.webp 2736w" imagesizes="(max-width: 1600px) 100vw, 1600px" fetchpriority="high">
+<link rel="preload" as="image" href="/assets/header.webp?v=${HEADER_V}" imagesrcset="/assets/header-800.webp?v=${HEADER_V} 800w, /assets/header-1200.webp?v=${HEADER_V} 1200w, /assets/header-1600.webp?v=${HEADER_V} 1600w, /assets/header.webp?v=${HEADER_V} 2736w" imagesizes="(max-width: 1600px) 100vw, 1600px" fetchpriority="high">
 <link rel="stylesheet" href="/style.css?v=${CSS_V}">
 <link rel="icon" href="/favicon.ico?v=${ICON_V}" sizes="any">
 <link rel="icon" type="image/png" href="/favicon.png?v=${ICON_V}">
@@ -1107,7 +1116,7 @@ function layout({ title, desc, path: p, body, active = "",
 <meta name="theme-color" content="#8b5cf6">
 ${extraHead}${ADSENSE_CODE ? ADSENSE_CODE + "\n" : ""}</head>
 <body>
-<header><div class="hero"><a href="/"><img src="/assets/header.webp" srcset="/assets/header-800.webp 800w, /assets/header-1200.webp 1200w, /assets/header-1600.webp 1600w, /assets/header.webp 2736w" sizes="(max-width: 1600px) 100vw, 1600px" width="2736" height="912" alt="${SITE}" fetchpriority="high" decoding="async"></a></div><div class="header-inner">
+<header><div class="hero"><a href="/"><img src="/assets/header.webp?v=${HEADER_V}" srcset="/assets/header-800.webp?v=${HEADER_V} 800w, /assets/header-1200.webp?v=${HEADER_V} 1200w, /assets/header-1600.webp?v=${HEADER_V} 1600w, /assets/header.webp?v=${HEADER_V} 2736w" sizes="(max-width: 1600px) 100vw, 1600px" width="2736" height="912" alt="${SITE}" fetchpriority="high" decoding="async"></a></div><div class="header-inner">
 <div class="site-title"><a href="/">アイプリカード<span class="accent">買取＆相場</span>観測所</a></div>
 <button class="menu-btn" id="menu-btn" type="button" aria-label="メニューを開く" aria-expanded="false" aria-controls="main-nav">☰</button>
 <nav class="main" id="main-nav">${nav.main}</nav>
