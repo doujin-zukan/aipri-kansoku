@@ -1703,12 +1703,57 @@ page("mylist/index.html", "/mylist/", "ポートフォリオ",
 <p class="muted">カードページの「ポートフォリオに追加」で登録したカードをここでまとめて確認できます。登録内容はこの端末のブラウザ内にだけ保存されます。</p>
 <div id="totals" class="panel" style="display:none"></div>
 <div id="empty" class="panel muted" style="display:none">まだ登録がありません。<a href="/all-card/">カード一覧</a>から気になるカードを追加してください。</div>
+<div id="sortbar" style="display:none;margin:14px 0 10px;align-items:center;gap:8px;flex-wrap:wrap">
+<label for="sort-select"><b>並び替え</b></label>
+<select id="sort-select" style="padding:8px 10px;font-size:16px;border:1px solid #ddd6c4;border-radius:10px;background:#fff">
+<option value="registered">登録順</option>
+<option value="sell-desc">販売価格が高い順</option>
+<option value="sell-asc">販売価格が低い順</option>
+<option value="buy-desc">買取価格が高い順</option>
+<option value="buy-asc">買取価格が低い順</option>
+</select>
+</div>
 <div class="cards" id="results"></div>
 <script src="/assets/cards-data.js?v=${DATA_V}"></script>
 <script>
 (function(){
 var cards = {}; window.AIPRI_DATA.cards.forEach(function(c){ cards[c.code]=c;});
 var results = document.getElementById('results'), empty = document.getElementById('empty');
+// 並び替え（2026-12-20 社長指摘でラブカから横展開。ラブカは2026-12-13実装）：
+// 登録順（従来）を残し、販売価格・買取価格の高額順／低額順を選べる。
+// 選択は端末内に保存する。価格が無いものは方向によらず最後に置き、
+// 同額は登録順を保つ。
+var SORT_KEY = 'aipri-mylist-sort';
+var sortMode = 'registered';
+try { sortMode = localStorage.getItem(SORT_KEY) || 'registered'; } catch(e) {}
+if (['registered','sell-desc','sell-asc','buy-desc','buy-asc'].indexOf(sortMode) < 0) sortMode = 'registered';
+var sortSelect = document.getElementById('sort-select');
+if (sortSelect) {
+sortSelect.value = sortMode;
+sortSelect.addEventListener('change', function(){
+sortMode = sortSelect.value;
+try { localStorage.setItem(SORT_KEY, sortMode); } catch(e) {}
+render();
+});
+}
+function priceOf(code, kind){
+var c = cards[code];
+if (!c) return null;
+if (kind === 'buy') return c.buyFa != null ? c.buyFa : c.buyGh;
+return c.base;
+}
+function sortedList(list){
+if (sortMode === 'registered') return list;
+var kind = sortMode.indexOf('buy') === 0 ? 'buy' : 'sell';
+var dir = sortMode.slice(-4) === 'desc' ? -1 : 1;
+return list.map(function(code, i){ return { code: code, i: i, p: priceOf(code, kind) }; })
+.sort(function(a, b){
+if (a.p == null && b.p == null) return a.i - b.i;
+if (a.p == null) return 1;
+if (b.p == null) return -1;
+return a.p !== b.p ? (a.p - b.p) * dir : a.i - b.i;
+}).map(function(x){ return x.code; });
+}
 function yen(n){ return n==null? '—': '¥' + n.toLocaleString('ja-JP');}
 function chg(p){
 if (p==null) return '';
@@ -1746,7 +1791,9 @@ totals.innerHTML = '<div class="price-row"><span>販売価格の合計（フリ�
 '<div class="price-row"><span>買取価格の合計</span><b>' + yen(buySum) + '</b></div>' +
 '<p class="muted small" style="margin:6px 0 0">' + note + '</p>';
 }
-results.innerHTML = list.map(function(code){
+var sortbar = document.getElementById('sortbar');
+if (sortbar) sortbar.style.display = list.length > 1 ? 'flex' : 'none';
+results.innerHTML = sortedList(list).map(function(code){
 var c = cards[code];
 if (!c) return '';
 return '<div class="card"><div class="card-top">' + thumb(c) + '<div class="card-main">' +
