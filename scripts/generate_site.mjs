@@ -716,13 +716,57 @@ function buildIndex(members) {
   });
   return series;
 }
-const indexMembers = pubs
-  .map((c) => ({ card: c, hist: baseHist(c),
-                 basePrice: valueAt(baseHist(c), firstDate) }))
-  .filter((m) => m.basePrice != null)
-  .sort((a, b) => b.basePrice - a.basePrice)
-  .slice(0, INDEX_SIZE);
-const indexSeries = buildIndex(indexMembers);
+
+// 価格指数（2026-12-20 社長指示）: 組み入れ（構成銘柄の入れ替え）は
+// 毎週月曜にその時点の高額カード上位INDEX_SIZE種へ更新し、指数値は
+// 毎日、その週の構成銘柄の価格で計算する。週区間ごとに
+// 「区間開始日の指数値 × 構成銘柄の平均価格比（当日価格/区間開始日価格）」
+// のチェーンリンクで連続させ、入れ替え日に指数値が跳ねないようにする。
+// 区間開始日に価格が無い（null/0以下）銘柄は組み入れない。区間途中で
+// 価格が取れない日は valueAt の直近値を使い、null/0以下は平均から除く。
+function buildWeeklyIndex(candidates) {
+  const starts = [firstDate];
+  for (const d of dateRange(firstDate, today)) {
+    if (d > firstDate && new Date(Date.parse(d)).getUTCDay() === 1) starts.push(d);
+  }
+  const select = (date) => candidates
+    .map((c) => ({ ...c, basePrice: valueAt(c.hist, date) }))
+    .filter((m) => m.basePrice != null && m.basePrice > 0)
+    .sort((a, b) => b.basePrice - a.basePrice)
+    .slice(0, INDEX_SIZE);
+  let anchor = 100; // 区間開始日の指数値
+  let members = [];
+  const segments = [];
+  const series = dateRange(firstDate, today).map((date) => {
+    const avgRatio = () => {
+      let sum = 0, n = 0;
+      for (const m of members) {
+        const v = valueAt(m.hist, date);
+        if (v != null && v > 0 && m.basePrice > 0) { sum += v / m.basePrice; n++; }
+      }
+      return n ? { ratio: sum / n, n } : null;
+    };
+    if (starts.includes(date)) {
+      // 入れ替え日は旧構成で当日の指数値を確定してから新構成へ切り替える
+      if (members.length) {
+        const r = avgRatio();
+        if (r) anchor *= r.ratio;
+      }
+      members = select(date);
+      segments.push({ start: date, members });
+      return { date, value: Math.round(anchor * 100) / 100, n: members.length };
+    }
+    const r = avgRatio();
+    return { date, value: r ? Math.round(anchor * r.ratio * 100) / 100 : null,
+             n: r ? r.n : 0 };
+  });
+  return { series, members, segments,
+           segmentStart: segments.length ? segments[segments.length - 1].start : firstDate };
+}
+const weeklyIndex = buildWeeklyIndex(pubs.map((c) => ({ card: c, hist: baseHist(c) })));
+const indexMembers = weeklyIndex.members; // 最新区間の構成銘柄
+const indexSegmentStart = weeklyIndex.segmentStart;
+const indexSeries = weeklyIndex.series;
 const indexNow = latest(indexSeries.filter((s) => s.value != null));
 const indexPrev = indexSeries.length > 1
   ? indexSeries[indexSeries.length - 2] : null;
@@ -1552,16 +1596,16 @@ function indexStats(series) {
 }
 
 page("chart-index/index.html", "/chart-index/", "アイプリカード指数｜カード価格指数・相場の動き",
-  `アイプリカードの買取価格上位${INDEX_SIZE}種の価格指数。基準日${firstDate}=100。`,
+  `アイプリカードの買取価格上位${INDEX_SIZE}種の価格指数。組み入れは毎週月曜、指数は毎日更新。基準日${firstDate}=100。`,
   `<h1>アイプリ指数</h1>
-<p class="muted">基準日（${firstDate}）の買取価格上位${indexMembers.length}種を固定バスケットとし、各カードの価格比の平均を指数化したものです。基準日＝100。<a href="/chart-index/about/">指数の定義・計算方法 →</a></p>
+<p class="muted">組み入れ（構成銘柄の入れ替え）は毎週月曜にその時点の買取価格上位${indexMembers.length}種へ更新し、指数値は毎日、その週の構成銘柄の価格で計算します。基準日（${firstDate}）＝100、現在は${indexSegmentStart}組み入れ分です。<a href="/chart-index/about/">指数の定義・計算方法 →</a></p>
 ${indexStats(indexSeries)}
 <div class="panel" style="margin-top:16px">${indexChart(indexSeries)}</div>
-<h2>構成銘柄（買取価格上位${indexMembers.length}種）</h2>
-<table><tr><th>カード</th><th>レアリティ</th><th>基準日価格</th><th>現在価格</th><th>価格比</th></tr>
+<h2>構成銘柄（${indexSegmentStart}組み入れ・買取価格上位${indexMembers.length}種）</h2>
+<table><tr><th>カード</th><th>レアリティ</th><th>組み入れ日価格</th><th>現在価格</th><th>価格比</th></tr>
 ${indexMembers.map((m) => {
     const cur = valueAt(m.hist, today);
-    const ratio = cur != null ? cur / m.basePrice : null;
+    const ratio = cur != null && cur > 0 ? cur / m.basePrice : null;
     return `<tr><td><a href="/card/${slug(m.card.code)}/">${esc(m.card.name)}</a><div class="code small muted">${esc(m.card.card_code)}</div></td><td>${esc(m.card.rarity || "—")}</td><td>${yen(m.basePrice)}</td><td>${yen(cur)}</td><td>${ratio != null ? (ratio * 100).toFixed(1) : "—"}</td></tr>`;
   }).join("")}
 </table>`,
@@ -1574,10 +1618,10 @@ page("chart-index/about/index.html", "/chart-index/about/", "指数の説明",
 <p>アイプリ指数は、アイプリカードの高額カード全体の相場の動きをひとつの数字で表すための価格指数です。基準日（観測開始日の${firstDate}）を100とし、その後の価格変動を表します。</p>
 <h2>計算方法</h2>
 <ul>
-<li><b>構成銘柄</b>：基準日に買取価格が記録されたカードのうち、価格上位${INDEX_SIZE}種。銘柄は固定し、途中で入れ替えません（節目で見直す場合はこのページで告知します）。</li>
-<li><b>指数値</b>：各銘柄について「当日価格 ÷ 基準日価格」を求め、全銘柄で単純平均したものに100を掛けた値です。価格の高いカードも低いカードも同じ重みで効きます。</li>
+<li><b>構成銘柄</b>：毎週月曜に、その時点で買取価格が記録されたカードのうち、価格上位${INDEX_SIZE}種へ入れ替えます（組み入れは毎週）。組み入れ日に価格が無いカードは構成に入れません。</li>
+<li><b>指数値</b>：その週の構成銘柄について「当日価格 ÷ 組み入れ日価格」を求めて単純平均し、週の開始時点の指数値に掛けた値です（チェーンリンク方式）。銘柄を入れ替えたこと自体では指数は跳ねません。入れ替え日は旧構成の指数値をそのまま引き継ぎ、新構成の価格を新しい基準にします。指数が200になるのは、同じ構成のまま価格が平均2倍になった時だけです。価格の高いカードも低いカードも同じ重みで効きます。</li>
 <li><b>価格の扱い</b>：価格は買取価格（フルアヘッド買取を優先し、無いカードはゴールデンホビー買取）を使います。価格は変化した日だけ記録するため、記録の無い日は前回記録の価格をその日の価格として扱います。</li>
-<li><b>更新</b>：1日1回、価格記録と同時に再計算します。</li>
+<li><b>更新</b>：組み入れは毎週月曜、指数値は毎日更新します（1日1回、価格記録と同時に再計算）。</li>
 </ul>
 <h2>注意</h2>
 <p>指数は相場の方向感をつかむための目安です。個別カードの売買判断は、各カードページの価格推移と買い時判定をあわせてご覧ください。価格データの出典は<a href="/about/">このサイトについて</a>をご覧ください。</p>`,
