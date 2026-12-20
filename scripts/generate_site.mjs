@@ -722,11 +722,22 @@ function buildIndex(members) {
 // 入れ替える。指数値は毎日更新し、
 // 「現在の組み入れ100枚の総額 ÷ 基準日の100枚の総額 × 100」で計算する。
 // 入れ替えで総額が2倍になれば指数は200になる（除数調整はしない）。
-// 組み入れ日に価格が無い（null/0以下）銘柄は組み入れない。区間途中で
-// 価格が取れない銘柄は総額から除く。
+// 在庫切れで当日価格が取れない銘柄も、直近価格（その日以前の最後の
+// 実価格）で組み入れ判定と総額計算に入れる（2026-12-20 社長指摘：
+// 在庫がないから外れるのはおかしい）。価格が一度も取れていない銘柄だけ除外する。
 function buildWeeklyTotalIndex(candidates) {
+  // 直近価格: その日以前の最後の実価格。在庫切れ（null/0以下）の日は
+  // 前の実価格を引き継ぐ。価格が一度も無ければ null。
+  const lastKnownAt = (hist, date) => {
+    let v = null;
+    for (const h of hist) {
+      if (h.date > date) break;
+      if (h.price != null && h.price > 0) v = h.price;
+    }
+    return v;
+  };
   const select = (date) => candidates
-    .map((c) => ({ ...c, basePrice: valueAt(c.hist, date) }))
+    .map((c) => ({ ...c, basePrice: lastKnownAt(c.hist, date) }))
     .filter((m) => m.basePrice != null && m.basePrice > 0)
     .sort((a, b) => b.basePrice - a.basePrice)
     .slice(0, INDEX_SIZE);
@@ -738,23 +749,26 @@ function buildWeeklyTotalIndex(candidates) {
   }
   let members = [];
   let segmentStart = firstDate;
+  const segments = [];
   const series = dateRange(firstDate, today).map((date) => {
     if (starts.has(date)) {
       members = select(date);
       segmentStart = date;
+      segments.push({ start: date, members });
     }
     let total = 0, n = 0;
     for (const m of members) {
-      const v = valueAt(m.hist, date);
+      const v = lastKnownAt(m.hist, date);
       if (v != null && v > 0) { total += v; n++; }
     }
     return { date, value: divisor > 0 && n ? Math.round(total / divisor * 10000) / 100 : null, n, total };
   });
-  return { series, members, segmentStart, divisor, baseMembers };
+  return { series, members, segmentStart, segments, divisor, baseMembers };
 }
 const weeklyIndex = buildWeeklyTotalIndex(pubs.map((c) => ({ card: c, hist: baseHist(c) })));
 const indexMembers = weeklyIndex.members; // 最新区間の組み入れ銘柄
 const indexSegmentStart = weeklyIndex.segmentStart;
+const indexSegments = weeklyIndex.segments;
 const indexDivisor = weeklyIndex.divisor; // 基準日の100枚の総額（固定）
 const indexSeries = weeklyIndex.series;
 const indexNow = latest(indexSeries.filter((s) => s.value != null));
@@ -1568,6 +1582,70 @@ page("all-card/index.html", "/all-card/", "アイプリカード一覧｜カー�
   { active: "all" });
 
 // ---------- 指数 ----------
+
+// 入れ替え履歴・市況解説（データから自動生成）:
+// 組み入れ日ごとに指数値・変化・1位交代・新規組み入れ上位・除外を出す。
+function indexHistoryHtml(priceLabel) {
+  const fmtChg = (cur, past) => {
+    if (cur == null || past == null || past === 0) return "—";
+    const pt = cur - past;
+    const pct = pt / past * 100;
+    const sign = pt > 0 ? "+" : "";
+    return `${sign}${pt.toFixed(2)}（${sign}${pct.toFixed(1)}%）`;
+  };
+  const cardLink = (m) => `<a href="/card/${slug(m.card.code)}/">${esc(m.card.name)}</a>（${yen(m.basePrice)}）`;
+  const entries = indexSegments.map((seg, i) => {
+    const prev = i > 0 ? indexSegments[i - 1] : null;
+    const total = seg.members.reduce((sum, m) => sum + m.basePrice, 0);
+    const value = indexDivisor > 0 ? Math.round(total / indexDivisor * 10000) / 100 : null;
+    const seriesIdx = indexSeries.findIndex((s) => s.date === seg.start);
+    const prevDayValue = seriesIdx > 0 ? indexSeries[seriesIdx - 1].value : null;
+    const prevTotal = prev ? prev.members.reduce((sum, m) => sum + m.basePrice, 0) : null;
+    const prevValue = prev && indexDivisor > 0 ? Math.round(prevTotal / indexDivisor * 10000) / 100 : null;
+    const top = seg.members[0] || null;
+    const prevTop = prev ? (prev.members[0] || null) : null;
+    const prevCodes = new Set(prev ? prev.members.map((m) => m.card.code) : []);
+    const codes = new Set(seg.members.map((m) => m.card.code));
+    const entrants = prev ? seg.members.filter((m) => !prevCodes.has(m.card.code)) : seg.members.slice();
+    const excluded = prev ? prev.members.filter((m) => !codes.has(m.card.code)) : [];
+    let commentary;
+    if (!prev) {
+      commentary = `初回組み入れ。基準日の上位${seg.members.length}枚の総額${yen(total)}を除数として固定した。1位は${top ? esc(top.card.name) : "—"}（${top ? yen(top.basePrice) : "—"}）。`;
+    } else {
+      const parts = [];
+      if (top && prevTop && top.card.code !== prevTop.card.code) {
+        let tenure = 0;
+        for (let j = i - 1; j >= 0; j--) {
+          const t = indexSegments[j].members[0];
+          if (t && t.card.code === prevTop.card.code) tenure++;
+          else break;
+        }
+        parts.push(tenure >= 2
+          ? `今回は長らく1位だった${esc(prevTop.card.name)}を${esc(top.card.name)}が超えた。`
+          : `今回は前回1位だった${esc(prevTop.card.name)}を${esc(top.card.name)}が超えた。`);
+      } else if (top) {
+        parts.push(`1位は${esc(top.card.name)}が維持した。`);
+      }
+      if (prevDayValue != null && value != null) {
+        parts.push(`入れ替え前日の指数${prevDayValue.toFixed(2)}から${value.toFixed(2)}へ${fmtChg(value, prevDayValue)}動いた。組み入れ総額は${yen(total)}で、除数は基準日の総額${yen(indexDivisor)}のまま固定しているため、総額の増減がそのまま指数に表れる。`);
+      }
+      parts.push(`新規組み入れ${entrants.length}種、除外${excluded.length}種。`);
+      commentary = parts.join("");
+    }
+    return { seg, prev, total, value, prevDayValue, prevValue, entrants, excluded, commentary };
+  });
+  const rows = entries.slice().reverse().map((e) => `<div class="panel" style="margin-top:12px">
+<h3>${e.seg.start}組み入れ</h3>
+<p>指数値 <b>${e.value != null ? e.value.toFixed(2) : "—"}</b>（入れ替え前日比 ${fmtChg(e.value, e.prevDayValue)}／前回組み入れ時比 ${fmtChg(e.value, e.prevValue)}）</p>
+<p>${e.commentary}</p>
+<p><b>新規組み入れ上位：</b>${e.entrants.length ? e.entrants.slice(0, 5).map(cardLink).join("、") : "なし"}</p>
+<p><b>除外されたカード：</b>${e.excluded.length ? e.excluded.slice(0, 5).map(cardLink).join("、") : "なし"}</p>
+</div>`).join("\n");
+  return `<h2>入れ替え履歴・市況解説</h2>
+<p class="muted">組み入れのたびに、指数が跳ねた理由が分かるよう、組み入れ日・指数値・前回からの変化・1位の交代・新規組み入れ上位・除外されたカードを価格データから自動生成しています（${priceLabel}基準）。</p>
+${rows}`;
+}
+
 function indexStats(series) {
   const vals = series.filter((s) => s.value != null);
   if (!vals.length) return "";
@@ -1588,9 +1666,10 @@ function indexStats(series) {
 page("chart-index/index.html", "/chart-index/", "アイプリカード指数｜カード価格指数・相場の動き",
   `アイプリカードの買取価格上位${INDEX_SIZE}種の価格指数。組み入れは毎週月曜、指数は毎日更新。除数は基準日の総額で固定。基準日${firstDate}=100。`,
   `<h1>アイプリ指数</h1>
-<p class="muted">除数は基準日の総額で固定、組み入れは毎週更新、指数は毎日更新します。組み入れ（構成銘柄の入れ替え）は毎週月曜にその時点の買取価格上位${indexMembers.length}種へ更新し、指数値は「現在の組み入れ${indexMembers.length}枚の総額 ÷ 基準日（${firstDate}）の上位${INDEX_SIZE}枚の総額 × 100」で計算します。基準日＝100、除数（基準日の総額）は${yen(indexDivisor)}で固定し、現在は${indexSegmentStart}組み入れ分です。<a href="/chart-index/about/">指数の定義・計算方法 →</a></p>
+<p class="muted">除数は基準日の総額で固定、組み入れは毎週更新、指数は毎日更新します。在庫切れで当日価格が取れないカードも、直近価格で組み入れ判定と総額計算に入れます（価格が一度も取れていないカードだけ除外）。組み入れ（構成銘柄の入れ替え）は毎週月曜にその時点の買取価格上位${indexMembers.length}種へ更新し、指数値は「現在の組み入れ${indexMembers.length}枚の総額 ÷ 基準日（${firstDate}）の上位${INDEX_SIZE}枚の総額 × 100」で計算します。基準日＝100、除数（基準日の総額）は${yen(indexDivisor)}で固定し、現在は${indexSegmentStart}組み入れ分です。<a href="/chart-index/about/">指数の定義・計算方法 →</a></p>
 ${indexStats(indexSeries)}
 <div class="panel" style="margin-top:16px">${indexChart(indexSeries)}</div>
+${indexHistoryHtml("買取価格")}
 <h2>構成銘柄（${indexSegmentStart}組み入れ・買取価格上位${indexMembers.length}種）</h2>
 <table><tr><th>カード</th><th>レアリティ</th><th>組み入れ日価格</th><th>現在価格</th><th>価格比</th></tr>
 ${indexMembers.map((m) => {
@@ -1609,9 +1688,9 @@ page("chart-index/about/index.html", "/chart-index/about/", "指数の説明",
 <h2>計算方法</h2>
 <ul>
 <li><b>構成銘柄</b>：毎週月曜に、その時点で買取価格が記録されたカードのうち、価格上位${INDEX_SIZE}種へ入れ替えます。組み入れ日に価格が無いカードは構成に入れません。</li>
-<li><b>指数値</b>：現在の組み入れ${INDEX_SIZE}枚の総額 ÷ 基準日の上位${INDEX_SIZE}枚の総額 × 100 です。除数は基準日の総額で固定、組み入れは毎週更新、指数は毎日更新します。基準日（${firstDate}）の総額${yen(indexDivisor)}を除数として固定し、銘柄入れ替えの際も除数は調整しません。そのため、入れ替えで組み入れ銘柄の総額が基準日の2倍になれば、指数は200になります。</li>
+<li><b>指数値</b>：現在の組み入れ${INDEX_SIZE}枚の総額 ÷ 基準日の上位${INDEX_SIZE}枚の総額 × 100 です。除数は基準日の総額で固定、組み入れは毎週更新、指数は毎日更新します。在庫切れで当日価格が取れないカードも、直近価格で組み入れ判定と総額計算に入れます（価格が一度も取れていないカードだけ除外）。基準日（${firstDate}）の総額${yen(indexDivisor)}を除数として固定し、銘柄入れ替えの際も除数は調整しません。そのため、入れ替えで組み入れ銘柄の総額が基準日の2倍になれば、指数は200になります。</li>
 <li><b>価格の扱い</b>：価格は買取価格（フルアヘッド買取を優先し、無いカードはゴールデンホビー買取）を使います。価格は変化した日だけ記録するため、記録の無い日は前回記録の価格をその日の価格として扱います。</li>
-<li><b>更新</b>：組み入れは毎週月曜、指数値は毎日更新します（1日1回、価格記録と同時に再計算）。除数は基準日の総額で固定です。</li>
+<li><b>更新</b>：組み入れは毎週月曜、指数値は毎日更新します（1日1回、価格記録と同時に再計算）。除数は基準日の総額で固定です。在庫切れでも直近価格で計算します。</li>
 </ul>
 <h2>注意</h2>
 <p>指数は相場の方向感をつかむための目安です。個別カードの売買判断は、各カードページの価格推移と買い時判定をあわせてご覧ください。価格データの出典は<a href="/about/">このサイトについて</a>をご覧ください。</p>`,
