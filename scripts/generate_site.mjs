@@ -2289,3 +2289,41 @@ console.log(`generated: ${sitemapUrls.length} pages (cards=${pubs.length}, serie
     }
   }
 }
+
+// ---------- 本番ランキング404ガード（PDCA 2026-12-20） ----------
+// アイプリランキング6〜8位のカードリンク3件が本番404だった欠陥の再発防止。
+// 生成物内のリンク整合性（上記リンクガード）は正常でも、デプロイ同期漏れや
+// slug変更（variant同定キーの変化でハッシュが変わる）で本番だけ404になる。
+// 生成後に本番ランキングページのカードリンク上位30件を実測し、404があれば
+// 警告する。デプロイ前は旧ランキングを見るため、404検出は「次回デプロイで
+// 直るか」を確認する手がかりになる。ネットワーク失敗時は警告のみで止めない。
+{
+  try {
+    const res = await fetch(`${ORIGIN}/ranking/`, { redirect: "follow" });
+    if (res.ok) {
+      const html = await res.text();
+      const hrefs = [...new Set([...html.matchAll(/href="(\/card\/[^"]+)"/g)]
+        .map((m) => m[1]))].slice(0, 30);
+      const dead = [];
+      for (const href of hrefs) {
+        try {
+          const r = await fetch(`${ORIGIN}${href}`,
+            { method: "HEAD", redirect: "manual" });
+          if (r.status === 404) dead.push(href);
+        } catch { /* 個別失敗は無視 */ }
+      }
+      console.log(`[本番404ガード] ランキング上位${hrefs.length}件実測 / 404 ${dead.length} 件`);
+      if (dead.length) {
+        const l = `本番ランキングのカードリンク404 ${dead.length} 件: ${dead.join(", ")}（デプロイ同期漏れかslug変更の疑い。daily-update再実行で直るか確認）`;
+        console.log(`::warning::[本番404ガード] ${l}`);
+        console.warn(`⚠⚠⚠ [本番404ガード] ${l}`);
+        if (process.env.GITHUB_STEP_SUMMARY) {
+          try {
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+              `\n### ⚠ 本番404ガード警告\n- ${l}\n`);
+          } catch { /* サマリー書き込み失敗はビルドを止めない */ }
+        }
+      }
+    }
+  } catch { /* 本番到達不可はビルドを止めない */ }
+}
