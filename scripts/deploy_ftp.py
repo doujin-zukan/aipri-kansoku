@@ -30,6 +30,7 @@ import hashlib
 import json
 import os
 import posixpath
+import re
 import sys
 import threading
 import time
@@ -157,6 +158,33 @@ def main():
                        if p not in local and p not in PROTECTED)
     print("deploy: local=%d upload=%d delete=%d"
           % (len(local), len(to_upload), len(to_delete)), flush=True)
+    # PDCA 2026-12-21: トップとカード一覧の収録件数が生成物内で
+    # 食い違っていたら公開しない (生成器は同一 pubs を使うため、
+    # 食い違いは生成不整合の証拠)。本番で見えた 3316 vs 3317 は
+    # 生成不整合ではなく、入口ページが先に送られるFTP差分同期の
+    # 部分反映だったため、下の二段階送信とセットで防ぐ。
+    def _count(rel):
+        fp = os.path.join(DIST, rel)
+        if not os.path.isfile(fp):
+            return None
+        with open(fp, encoding="utf-8", errors="ignore") as f:
+            m = re.search(r"収録([0-9,]+)種", f.read())
+        return m.group(1) if m else None
+    _top, _list = _count("index.html"), _count("all-card/index.html")
+    if _top and _list and _top != _list:
+        print("deploy: count mismatch in dist top=%s all-card=%s; abort"
+              % (_top, _list), file=sys.stderr, flush=True)
+        return 1
+    # 入口ページ (トップ・一覧・ランキング等のセクションindexと
+    # sitemap) は、カード個別ページ等を送り終えてから最後に送る。
+    # 先に送ると、デプロイ途中の数十分間、トップと一覧で
+    # 収録件数が食い違って見える (2026-12-21 実測)。
+    def _is_entry(rel):
+        return (rel in ("index.html", "sitemap.xml")
+                or (rel.count("/") == 1 and rel.endswith("/index.html")))
+    entry_uploads = sorted((p for p in to_upload if _is_entry(p)),
+                           key=lambda p: (p == "index.html", p))
+    main_uploads = [p for p in to_upload if not _is_entry(p)]
     if args.dry_run:
         for p in to_upload[:20]:
             print("  upload %s" % p)
@@ -255,17 +283,31 @@ def main():
         return (rel, last_err)
 
     failures = []
-    if to_upload:
+
+    def run_parallel(rels):
+        if not rels:
+            return
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(upload_one, rel) for rel in to_upload]
+            futures = [pool.submit(upload_one, rel) for rel in rels]
             for fut in as_completed(futures):
                 result = fut.result()
                 if result is not None:
                     failures.append(result)
                     print("deploy: FAILED %s (%s)" % result,
                           file=sys.stderr, flush=True)
-        # スレッドローカルの接続はプール終了時に破棄されるため、
-        # 明示的な後片付けは不要 (プロセス終了で閉じる)。
+
+    # 第1段階: カード個別ページ等の本体。第2段階: 入口ページを
+    # 直列で最後に (index.html が本当に最後になるよう直列)。
+    run_parallel(main_uploads)
+    if entry_uploads:
+        print("deploy: uploading %d entry page(s) last"
+              % len(entry_uploads), flush=True)
+        for rel in entry_uploads:
+            result = upload_one(rel)
+            if result is not None:
+                failures.append(result)
+                print("deploy: FAILED %s (%s)" % result,
+                      file=sys.stderr, flush=True)
 
     # 削除は直列で十分 (通常は少数)。
     if to_delete:
