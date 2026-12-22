@@ -1712,6 +1712,7 @@ page("mylist/index.html", "/mylist/", "ポートフォリオ",
 `<h1>ポートフォリオ</h1>
 <p class="muted">カードページの「ポートフォリオに追加」で登録したカードをここでまとめて確認できます。登録内容はこの端末のブラウザ内にだけ保存されます。</p>
 <div id="totals" class="panel" style="display:none"></div>
+<div id="undo" class="panel" style="display:none"></div>
 <div id="empty" class="panel muted" style="display:none">まだ登録がありません。<a href="/all-card/">カード一覧</a>から気になるカードを追加してください。</div>
 <div id="sortbar" style="display:none;margin:14px 0 10px;align-items:center;gap:8px;flex-wrap:wrap">
 <label for="sort-select"><b>並び替え</b></label>
@@ -1724,10 +1725,30 @@ page("mylist/index.html", "/mylist/", "ポートフォリオ",
 </select>
 </div>
 <div class="cards" id="results"></div>
+<div class="panel" style="margin-top:14px">
+<p style="margin:0 0 6px"><b>共有・引き継ぎ用URL</b></p>
+<p class="muted small" style="margin:0 0 8px">登録リストはこの端末のブラウザ内に保存されます。下のURLをブックマークやメモに残しておくと、ブラウザや端末を変えても、そのURLを開くだけで今のリストを復元できます。</p>
+<input type="text" id="share-url" readonly value="" style="width:100%;box-sizing:border-box;padding:8px">
+</div>
 <script src="/assets/cards-data.js?v=${DATA_V}"></script>
 <script>
 (function(){
 var cards = {}; window.AIPRI_DATA.cards.forEach(function(c){ cards[c.code]=c;});
+// 引き継ぎURL（?c=コード列）で開かれたら、そのリストを現在のブラウザへ
+// 復元する（2026-12-22 社長指示でラブカから横展開。ラブカは2026-12-10実装）。
+// 保存キーは app.js の KEY（aipri-mylist）と一致させること。
+// 復元後はパラメータを消し、再読み込みで再適用されないようにする。
+try {
+  if (typeof location !== 'undefined' && location.search) {
+    var cm = /[?&]c=([^&]*)/.exec(location.search);
+    if (cm) {
+      var restored = decodeURIComponent(cm[1]).split(',').filter(function(x){ return cards[x] || boxes[x]; });
+      try { localStorage.setItem('aipri-mylist', JSON.stringify(restored)); } catch(e) {}
+      if (typeof history !== 'undefined' && history.replaceState) history.replaceState(null, '', location.pathname);
+    }
+  }
+} catch(e) {}
+var lastRemoved = null;
 var results = document.getElementById('results'), empty = document.getElementById('empty');
 // 並び替え（2026-12-20 社長指摘でラブカから横展開。ラブカは2026-12-13実装）：
 // 登録順（従来）を残し、販売価格・買取価格の高額順／低額順を選べる。
@@ -1801,6 +1822,30 @@ totals.innerHTML = '<div class="price-row"><span>販売価格の合計（フリ�
 '<div class="price-row"><span>買取価格の合計</span><b>' + yen(buySum) + '</b></div>' +
 '<p class="muted small" style="margin:6px 0 0">' + note + '</p>';
 }
+// 引き継ぎURLは現在のリスト内容で常に更新する
+var shareInput = document.getElementById('share-url');
+if (shareInput && typeof location !== 'undefined') {
+shareInput.value = location.origin + '/mylist/?c=' + list.map(function(x){ return encodeURIComponent(x); }).join(',');
+}
+// 「外す」の誤操作対策：削除直後は「元に戻す」を出す（確認ダイアログで
+// 作業を止めない形。2026-12-22 社長指示でラブカから横展開）
+var undo = document.getElementById('undo');
+if (undo) {
+if (lastRemoved && list.indexOf(lastRemoved) < 0) {
+var removedName = (cards[lastRemoved] && cards[lastRemoved].name) || (boxes[lastRemoved] && boxes[lastRemoved].name) || lastRemoved;
+undo.style.display = '';
+undo.innerHTML = '「' + removedName + '」を外しました。<button class="btn ghost" type="button" data-undo="1" style="padding:4px 12px;font-size:12px;margin-left:8px">元に戻す</button>';
+var undoBtns = undo.querySelectorAll('[data-undo]');
+if (undoBtns.length) undoBtns[0].addEventListener('click', function(){
+window.AipriMylist.toggle(lastRemoved);
+lastRemoved = null;
+render();
+});
+} else {
+undo.style.display = 'none';
+undo.innerHTML = '';
+}
+}
 var sortbar = document.getElementById('sortbar');
 if (sortbar) sortbar.style.display = list.length > 1 ? 'flex' : 'none';
 results.innerHTML = sortedList(list).map(function(code){
@@ -1818,7 +1863,8 @@ return '<div class="card"><div class="card-top">' + thumb(c) + '<div class="card
 }).join('');
 results.querySelectorAll('[data-remove]').forEach(function(btn){
 btn.addEventListener('click', function(){
-window.AipriMylist.toggle(btn.getAttribute('data-remove'));
+lastRemoved = btn.getAttribute('data-remove');
+window.AipriMylist.toggle(lastRemoved);
 render();
 });
 });
