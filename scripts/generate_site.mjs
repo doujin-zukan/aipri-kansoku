@@ -1562,12 +1562,13 @@ page("all-card/index.html", "/all-card/", "アイプリカード一覧｜カー�
     more.style.display = current.length > shown ? '' : 'none';
   }
   function apply(){
-    var s = q.value.trim().toLowerCase();
+    function norm(v){ return String(v||'').toLowerCase().replace(/[\\s\u3000]+/g,''); }
+    var s = norm(q.value);
     current = DATA.filter(function(c){
       if (pack.value && c.seriesKey !== pack.value) return false;
       if (rarity.value && c.rarity !== rarity.value) return false;
-      if (s && c.name.toLowerCase().indexOf(s)<0 && c.cardCode.toLowerCase().indexOf(s)<0 &&
-          c.rarity.toLowerCase()!==s && c.series.toLowerCase().indexOf(s)<0) return false;
+      if (s && norm(c.name).indexOf(s)<0 && norm(c.cardCode).indexOf(s)<0 &&
+          norm(c.rarity)!==s && norm(c.series).indexOf(s)<0) return false;
       return true;
     });
     var key = sort.value;
